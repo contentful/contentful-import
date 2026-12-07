@@ -42,6 +42,31 @@ describe('packaged entry points', () => {
     expect(output).toBe('ok')
   })
 
+  test('dist/index.mjs default export runs past setup under the native ESM loader', () => {
+    // Loading isn't enough: CJS default-import interop (e.g. p-queue) only fails once the import function runs.
+    const entryUrl = pathToFileURL(esmEntry).href
+    const tmpDir = mkdtempSync(resolve(tmpdir(), 'contentful-import-esm-run-'))
+    const output = execFileSync('node', ['--input-type=module', '-e', `
+      import spaceImport from '${entryUrl}'
+      spaceImport({
+        spaceId: 'x',
+        managementToken: 'y',
+        content: {},
+        host: '127.0.0.1:9',
+        insecure: true,
+        errorLogFile: 'errors.json'
+      }).catch((err) => {
+        if (err instanceof TypeError) {
+          console.log('TypeError: ' + err.message)
+          process.exit(1)
+        }
+      })
+      setTimeout(() => { console.log('ok'); process.exit(0) }, 1000)
+    `], { cwd: tmpDir, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim().split('\n').pop()
+
+    expect(output).toBe('ok')
+  })
+
   test('bin/contentful-import runs without a module-loading error', () => {
     // Regression test for a bug where the CJS build footer unwrapped
     // dist/usageParams.js's export, and bin/contentful-import's extra
