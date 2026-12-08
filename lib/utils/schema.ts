@@ -29,7 +29,16 @@ const assetSchema = {
   sys: Joi.object(),
   fields: Joi.object({
     file: Joi.object().pattern(/.+/, Joi.object({
-      url: Joi.string().required(),
+      // Matches the asset transformer, which falls back to upload/uploadFrom when url is missing or empty
+      url: Joi.string().when('upload', {
+        is: Joi.string().min(1).required(),
+        then: Joi.string().allow(''),
+        otherwise: Joi.when('uploadFrom', {
+          is: Joi.object().required(),
+          then: Joi.string().allow(''),
+          otherwise: Joi.string().required()
+        })
+      }),
       details: Joi.object({
         size: Joi.number(),
         image: Joi.object({
