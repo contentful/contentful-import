@@ -5,7 +5,7 @@ export default defineConfig({
   format: ['cjs', 'esm'],
   clean: true,
   dts: true,
-  noExternal: ['contentful-batch-libs', 'lodash-es'],
+  noExternal: ['contentful-batch-libs', 'lodash-es', 'p-queue'],
   platform: 'node',
   cjsInterop: true,
   banner (ctx) {
