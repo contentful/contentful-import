@@ -72,6 +72,21 @@ describe('asset file schema', () => {
   test('rejects an empty url with no upload or uploadFrom', () => {
     expect(validate({ url: '' })).toBeDefined()
   })
+  test.each([
+    [{ url: '//a', upload: '' }],
+    [{ url: '//a', upload: null }],
+    [{ url: '//a', upload: 5 }],
+    [{ url: '//a', uploadFrom: null }]
+  ])('accepts a valid url regardless of other upload keys: %j', (file) => {
+    expect(validate(file)).toBeUndefined()
+  })
+  test.each([
+    [{ upload: '' }],
+    [{ upload: null }],
+    [{ uploadFrom: null }]
+  ])('rejects an unusable upload without url: %j', (file) => {
+    expect(validate(file)).toBeDefined()
+  })
   test('still requires fileName and contentType', () => {
     const error = payloadSchema.validate(
       { assets: [{ sys: { id: 'a' }, fields: { file: { 'en-US': { upload: 'https://example.com/f.jpg' } } } }] },
