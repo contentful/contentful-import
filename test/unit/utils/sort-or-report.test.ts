@@ -1,4 +1,4 @@
-import { logEmitter } from 'contentful-batch-libs/dist/logging'
+import { logEmitter } from 'contentful-batch-libs'
 import { sortOrReport } from '../../../lib/utils/sort-or-report'
 
 test('returns the sort result unchanged when the sort function succeeds', () => {

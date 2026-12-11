@@ -1,4 +1,4 @@
-import { cloneMock } from 'contentful-batch-libs/test/mocks/'
+import { cloneMock } from 'contentful-batch-libs/test/mocks'
 
 import * as transformers from '../../../lib/transform/transformers'
 

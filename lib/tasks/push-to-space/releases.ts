@@ -1,4 +1,4 @@
-import { logEmitter } from 'contentful-batch-libs/dist/logging'
+import { logEmitter } from 'contentful-batch-libs'
 import { ReleasePayloadV2 } from 'contentful-management'
 import { EntityTransformed, ReleaseV2Props } from '../../types'
 

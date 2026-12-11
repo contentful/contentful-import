@@ -1,7 +1,7 @@
 import initClient from '../../../lib/tasks/init-client'
 
 import contentfulManagement from 'contentful-management'
-import { logEmitter } from 'contentful-batch-libs/dist/logging'
+import { logEmitter } from 'contentful-batch-libs'
 
 jest.mock('contentful-management', () => {
   return {
@@ -9,8 +9,9 @@ jest.mock('contentful-management', () => {
   }
 })
 
-jest.mock('contentful-batch-libs/dist/logging', () => {
+jest.mock('contentful-batch-libs', () => {
   return {
+    ...jest.requireActual('contentful-batch-libs'),
     logEmitter: {
       emit: jest.fn()
     }

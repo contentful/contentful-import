@@ -1,7 +1,7 @@
 import PQueue from 'p-queue'
 
 import pushToSpace from '../../../../lib/tasks/push-to-space/push-to-space'
-import { logEmitter } from 'contentful-batch-libs/dist/logging'
+import { logEmitter } from 'contentful-batch-libs'
 import { publishEntities } from '../../../../lib/tasks/push-to-space/publishing'
 import { TransformedSourceData } from '../../../../lib/types'
 import { makePlainClientMock } from '../../helpers/plain-client-mock'
