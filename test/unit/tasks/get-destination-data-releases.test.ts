@@ -1,6 +1,6 @@
 import PQueue from 'p-queue'
 
-import { logEmitter } from 'contentful-batch-libs/dist/logging'
+import { logEmitter } from 'contentful-batch-libs'
 
 import getDestinationData from '../../../lib/tasks/get-destination-data'
 import { PlainClientAPI } from 'contentful-management'

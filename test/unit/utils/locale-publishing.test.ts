@@ -1,4 +1,4 @@
-import { logEmitter } from 'contentful-batch-libs/dist/logging'
+import { logEmitter } from 'contentful-batch-libs'
 import {
   destinationScopedThePublish,
   ensureLocalePublishingEntitlement,
@@ -8,7 +8,8 @@ import {
   spaceHasLocalePublishingEntitlement
 } from '../../../lib/utils/locale-publishing'
 
-jest.mock('contentful-batch-libs/dist/logging', () => ({
+jest.mock('contentful-batch-libs', () => ({
+  ...jest.requireActual('contentful-batch-libs'),
   logEmitter: { emit: jest.fn() }
 }))
 

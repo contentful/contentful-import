@@ -7,10 +7,11 @@ import {
   TransformedRelease
 } from '../../../../lib/tasks/push-to-space/releases'
 
-import { logEmitter } from 'contentful-batch-libs/dist/logging'
+import { logEmitter } from 'contentful-batch-libs'
 import { makePlainClientMock as makeClient } from '../../helpers/plain-client-mock'
 
-jest.mock('contentful-batch-libs/dist/logging', () => ({
+jest.mock('contentful-batch-libs', () => ({
+  ...jest.requireActual('contentful-batch-libs'),
   logEmitter: {
     emit: jest.fn()
   }

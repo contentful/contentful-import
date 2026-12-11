@@ -1,13 +1,14 @@
 import PQueue from 'p-queue'
 import { createEntities, createLocales, createEntries } from '../../../../lib/tasks/push-to-space/creation'
 
-import { logEmitter } from 'contentful-batch-libs/dist/logging'
+import { logEmitter } from 'contentful-batch-libs'
 import { ContentfulValidationError } from '../../../../lib/utils/errors'
 import { EntityTransformed } from '../../../../lib/types'
 import { LocaleProps, TagProps } from 'contentful-management'
 import { makePlainClientMock as makeClient } from '../../helpers/plain-client-mock'
 
-jest.mock('contentful-batch-libs/dist/logging', () => ({
+jest.mock('contentful-batch-libs', () => ({
+  ...jest.requireActual('contentful-batch-libs'),
   logEmitter: {
     emit: jest.fn()
   }

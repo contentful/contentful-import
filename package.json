@@ -63,7 +63,7 @@
     "@discoveryjs/json-ext": "^0.6.3",
     "bluebird": "^3.7.2",
     "cli-table3": "^0.6.5",
-    "contentful-batch-libs": "^9.7.0",
+    "contentful-batch-libs": "^13.0.0",
     "contentful-management": "^12.19.3",
     "date-fns": "^4.4.0",
     "joi": "^18.2.3",

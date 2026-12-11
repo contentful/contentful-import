@@ -5,7 +5,7 @@ import {
   MissingExoFolderGroupSchemesError,
   SourceExoFolderConceptReadError,
 } from '../../../../lib/utils/import-exo-folders'
-import { logEmitter } from 'contentful-batch-libs/dist/logging'
+import { logEmitter } from 'contentful-batch-libs'
 import { ComponentProps, DataAssemblyProps, ExperienceFragmentProps, ExperienceProps, ExperienceTemplateProps } from 'contentful-management'
 import { makePlainClientMock } from '../../helpers/plain-client-mock'
 

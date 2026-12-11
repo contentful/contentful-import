@@ -6,8 +6,7 @@ import VerboseRenderer from 'listr-verbose-renderer'
 import { startCase } from 'lodash-es'
 import PQueue from 'p-queue'
 
-import { setupLogging, writeErrorLogFile } from 'contentful-batch-libs/dist/logging'
-import { wrapTask } from 'contentful-batch-libs/dist/listr'
+import { displayErrorLog, setupLogging, writeErrorLogFile, wrapTask, type LogMessage } from 'contentful-batch-libs'
 
 import initClient from './tasks/init-client'
 import getDestinationData from './tasks/get-destination-data'
@@ -15,8 +14,7 @@ import pushToSpace from './tasks/push-to-space/push-to-space'
 import transformSpace from './transform/transform-space'
 import { assertDefaultLocale, assertPayload } from './utils/validations'
 import parseOptions from './parseOptions'
-import { ContentfulMultiError, LogItem } from './utils/errors'
-import displayErrorLog from './utils/display-error-log'
+import { ContentfulMultiError } from './utils/errors'
 
 const ONE_SECOND = 1000
 
@@ -68,7 +66,7 @@ type RunContentfulImportParams = {
 }
 
 async function runContentfulImport (params: RunContentfulImportParams) {
-  const log: LogItem[] = []
+  const log: Exclude<LogMessage, { level: 'info' }>[] = []
   const options = await parseOptions(params)
   const listrOptions = createListrOptions(options)
   const requestQueue = new PQueue({
@@ -225,9 +223,8 @@ async function runContentfulImport (params: RunContentfulImportParams) {
       })
     })
     .then((data) => {
-      const errorLog = log.filter((logMessage) => logMessage.level !== 'info' && logMessage.level !== 'warning')
-      const displayLog = log.filter((logMessage) => logMessage.level !== 'info')
-      displayErrorLog(displayLog)
+      const errorLog = log.filter((logMessage) => logMessage.level !== 'warning')
+      displayErrorLog(log)
 
       if (errorLog.length) {
         return writeErrorLogFile(options.errorLogFile, errorLog)

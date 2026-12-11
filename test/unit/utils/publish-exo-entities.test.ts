@@ -1,6 +1,6 @@
 import { spaceHasExoM1Entitlement, filterVariantsToPublish, filterVariantsToArchive, publishVariant, archiveVariant } from '../../../lib/utils/publish-exo-entities'
 import { makePlainClientMock } from '../helpers/plain-client-mock'
-import { logEmitter } from 'contentful-batch-libs/dist/logging'
+import { logEmitter } from 'contentful-batch-libs'
 
 logEmitter.on('error', () => { })
 

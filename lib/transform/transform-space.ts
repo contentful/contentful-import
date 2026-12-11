@@ -1,6 +1,6 @@
 import { omit } from 'lodash-es'
 
-import { logEmitter } from 'contentful-batch-libs/dist/logging'
+import { logEmitter } from 'contentful-batch-libs'
 
 import * as transformers from './transformers'
 import sortEntries from '../utils/sort-entries'

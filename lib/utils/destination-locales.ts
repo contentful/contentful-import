@@ -1,4 +1,4 @@
-import { logEmitter } from 'contentful-batch-libs/dist/logging'
+import { logEmitter } from 'contentful-batch-libs'
 import type { LocaleProps, PlainClientAPI } from 'contentful-management'
 import PQueue from 'p-queue'
 
