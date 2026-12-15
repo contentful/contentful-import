@@ -1,6 +1,6 @@
 import PQueue from 'p-queue'
 
-import { logEmitter } from 'contentful-batch-libs/dist/logging'
+import { logEmitter } from 'contentful-batch-libs'
 
 import { PARENT_FOLDER_GROUP_IDS } from '../../../../lib/utils/import-exo-folders'
 

@@ -1,6 +1,6 @@
 import Promise from 'bluebird'
 
-import { logEmitter } from 'contentful-batch-libs/dist/logging'
+import { logEmitter } from 'contentful-batch-libs'
 import type { AssetProps, ComponentProps, ContentTypeProps, DataAssemblyProps, DesignTokenProps, EntryProps, ExperienceProps, ExperienceFragmentProps, LocaleProps, PlainClientAPI, TagProps, ExperienceTemplateProps, WebhookProps, ReleaseProps } from 'contentful-management'
 import { OriginalSourceData } from '../types'
 import { isExoEntitlementError, isTimelineEntitlementError, spaceHasExoM1Entitlement } from '../utils/publish-exo-entities'

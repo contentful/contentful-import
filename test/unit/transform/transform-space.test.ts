@@ -1,20 +1,21 @@
 import { cloneDeep } from 'lodash-es'
 
-import { logEmitter } from 'contentful-batch-libs/dist/logging'
+import { logEmitter } from 'contentful-batch-libs'
 import {
   contentTypeMock,
   entryMock,
   assetMock,
   localeMock,
   webhookMock
-} from 'contentful-batch-libs/test/mocks/'
+} from 'contentful-batch-libs/test/mocks'
 
 import transformSpace from '../../../lib/transform/transform-space'
 import { Resources, TransformedSourceData } from '../../../lib/types'
 import { TagSysProps } from 'contentful-management'
-import type { AssetProps, LocaleProps, WebhookProps } from 'contentful-management'
+import type { AssetProps, ContentTypeProps, EntryProps, LocaleProps, WebhookProps } from 'contentful-management'
 
-jest.mock('contentful-batch-libs/dist/logging', () => ({
+jest.mock('contentful-batch-libs', () => ({
+  ...jest.requireActual('contentful-batch-libs'),
   logEmitter: { emit: jest.fn() }
 }))
 
@@ -40,11 +41,11 @@ type TransformedSourceDataWithDoNotTouch = TransformedSourceData & {
 }
 
 const space: ResourcesWithDoNotTouch = {
-  contentTypes: [contentTypeMock],
-  entries: [entryMock],
+  contentTypes: [contentTypeMock as unknown as ContentTypeProps],
+  entries: [entryMock as unknown as EntryProps],
   assets: [assetMock as unknown as AssetProps],
-  locales: [localeMock as LocaleProps],
-  webhooks: [webhookMock as WebhookProps],
+  locales: [localeMock as unknown as LocaleProps],
+  webhooks: [webhookMock as unknown as WebhookProps],
   tags: [tagMock]
 }
 const destinationSpace = cloneDeep(space)
@@ -73,8 +74,8 @@ describe('ExO metadata.tags scrubbing (AIS-552)', () => {
   const tagLink = { sys: { id: 'myTagId', linkType: 'Tag', type: 'Link' } }
 
   const exoSpace: ResourcesWithDoNotTouch = {
-    contentTypes: [contentTypeMock],
-    locales: [localeMock as LocaleProps],
+    contentTypes: [contentTypeMock as unknown as ContentTypeProps],
+    locales: [localeMock as unknown as LocaleProps],
     components: [
       { sys: { id: 'c1', type: 'Component' }, metadata: { tags: [tagLink] } } as any
     ],
@@ -123,8 +124,8 @@ describe('ExO metadata.tags scrubbing (AIS-552)', () => {
   test('preserves metadata.concepts (ExO folder placement) on all 5 non-DataAssembly types when stripping tags', () => {
     const folderConcept = { sys: { id: 'contentful.folder-abc' } }
     const spaceWithConcepts: ResourcesWithDoNotTouch = {
-      contentTypes: [contentTypeMock],
-      locales: [localeMock as LocaleProps],
+      contentTypes: [contentTypeMock as unknown as ContentTypeProps],
+      locales: [localeMock as unknown as LocaleProps],
       components: [{ sys: { id: 'c1', type: 'Component' }, metadata: { tags: [tagLink], concepts: [folderConcept] } } as any],
       experienceTemplates: [{ sys: { id: 'et1', type: 'ExperienceTemplate' }, metadata: { tags: [tagLink], concepts: [folderConcept] } } as any],
       experienceFragments: [{ sys: { id: 'ef1', type: 'ExperienceFragment' }, metadata: { tags: [tagLink], concepts: [folderConcept] } } as any],
@@ -143,8 +144,8 @@ describe('ExO metadata.tags scrubbing (AIS-552)', () => {
   test('does not mutate the source DesignToken\'s metadata when stripping tags', () => {
     const sourceMetadata = { tags: [tagLink], concepts: [{ sys: { id: 'contentful.folder-abc' } }] }
     const space: ResourcesWithDoNotTouch = {
-      contentTypes: [contentTypeMock],
-      locales: [localeMock as LocaleProps],
+      contentTypes: [contentTypeMock as unknown as ContentTypeProps],
+      locales: [localeMock as unknown as LocaleProps],
       designTokens: [{ sys: { id: 'dt1', type: 'DesignToken' }, metadata: sourceMetadata } as any]
     }
     const destinationWithoutTags = { contentTypes: [], locales: [] }
@@ -171,8 +172,8 @@ describe('ExO metadata.tags scrubbing (AIS-552)', () => {
 
   test('does not warn when no entity actually has metadata.tags set', () => {
     const spaceWithoutTagData: ResourcesWithDoNotTouch = {
-      contentTypes: [contentTypeMock],
-      locales: [localeMock as LocaleProps],
+      contentTypes: [contentTypeMock as unknown as ContentTypeProps],
+      locales: [localeMock as unknown as LocaleProps],
       components: [{ sys: { id: 'c1', type: 'Component' } } as any]
     }
     const destinationWithoutTags = { contentTypes: [], locales: [] }
@@ -183,8 +184,8 @@ describe('ExO metadata.tags scrubbing (AIS-552)', () => {
 
   test('counts entries and assets alongside ExO types in the same warning', () => {
     const mixedSpace: ResourcesWithDoNotTouch = {
-      contentTypes: [contentTypeMock],
-      locales: [localeMock as LocaleProps],
+      contentTypes: [contentTypeMock as unknown as ContentTypeProps],
+      locales: [localeMock as unknown as LocaleProps],
       entries: [{ ...entryMock, metadata: { tags: [tagLink] } }] as any,
       assets: [{ ...assetMock, metadata: { tags: [tagLink] } }] as any,
       components: [{ sys: { id: 'c1', type: 'Component' }, metadata: { tags: [tagLink] } } as any]

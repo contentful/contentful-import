@@ -1,4 +1,4 @@
-import { logEmitter } from 'contentful-batch-libs/dist/logging'
+import { logEmitter } from 'contentful-batch-libs'
 import type { ComponentProps, DesignTokenProps, ExperienceProps, ExperienceFragmentProps, ExperienceTemplateProps, PlainClientAPI, OpPatch } from 'contentful-management'
 
 // ─── Constants ───────────────────────────────────────────────────────────────

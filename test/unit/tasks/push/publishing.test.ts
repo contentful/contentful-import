@@ -4,11 +4,12 @@ import {
   archiveEntities
 } from '../../../../lib/tasks/push-to-space/publishing'
 
-import { logEmitter } from 'contentful-batch-libs/dist/logging'
+import { logEmitter } from 'contentful-batch-libs'
 import { AssetProps } from 'contentful-management'
 import { makePlainClientMock as makeClient } from '../../helpers/plain-client-mock'
 
-jest.mock('contentful-batch-libs/dist/logging', () => ({
+jest.mock('contentful-batch-libs', () => ({
+  ...jest.requireActual('contentful-batch-libs'),
   logEmitter: {
     emit: jest.fn()
   }
