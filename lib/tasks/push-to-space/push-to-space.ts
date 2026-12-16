@@ -896,9 +896,9 @@ export default function pushToSpace({
               )
               // Saving a draft can remove a link that still exists in the published version.
               return { ...entity, resolvers: snapshot.resolvers }
-            } catch (err: any) {
-              err.entity = entity
-              logEmitter.emit('error', err)
+            } catch (err) {
+              const error = err instanceof Error ? err : new Error(String(err))
+              logEmitter.emit('error', Object.assign(error, { entity }))
               return null
             }
           }))
