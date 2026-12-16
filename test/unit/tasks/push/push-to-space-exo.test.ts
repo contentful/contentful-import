@@ -1092,14 +1092,20 @@ describe('Ordering Data Assembly actions', () => {
     } as DataAssemblyProps
   }
 
-  function run (client: ReturnType<typeof mockClient>, dataAssemblies: DataAssemblyProps[]) {
+  function run (
+    client: ReturnType<typeof mockClient>,
+    dataAssemblies: DataAssemblyProps[],
+    destinationAssemblies: DataAssemblyProps[] = [],
+    skipContentPublishing = false
+  ) {
     return pushToSpace({
       sourceData: { ...baseSourceData, dataAssemblies },
-      destinationData: baseDestinationData,
+      destinationData: { dataAssemblies: destinationAssemblies },
       client,
       spaceId: 'space-1',
       environmentId: 'master',
       includeExperienceOrchestration: true,
+      skipContentPublishing,
       requestQueue
     }).run({ data: {} })
   }
@@ -1146,6 +1152,71 @@ describe('Ordering Data Assembly actions', () => {
     } finally {
       emitSpy.mockRestore()
     }
+  })
+
+  function setupReimport () {
+    const published = [assembly('child', undefined, 1), assembly('parent', 'child', 1), assembly('other', undefined, 1)]
+    const drafts = published.map(({ sys }) => assembly(sys.id))
+    const client = mockClient()
+    client.dataAssembly.update.mockImplementation(async ({ dataAssemblyId }: { dataAssemblyId: string }) => {
+      const saved = drafts.find(({ sys }) => sys.id === dataAssemblyId)!
+      return { ...saved, sys: { ...saved.sys, version: 9, publishedVersion: 1 } }
+    })
+    client.dataAssembly.getPublished.mockImplementation(async ({ dataAssemblyId }: { dataAssemblyId: string }) =>
+      published.find(({ sys }) => sys.id === dataAssemblyId)
+    )
+    return { client, drafts, published }
+  }
+
+  test('waits for the published dependent to unpublish when the saved draft removed the reference', async () => {
+    const { client, drafts, published } = setupReimport()
+    let finishParent!: () => void
+    let finishOther!: () => void
+    const parent = new Promise<void>((resolve) => { finishParent = resolve })
+    const other = new Promise<void>((resolve) => { finishOther = resolve })
+    client.dataAssembly.unpublish.mockImplementation(async ({ dataAssemblyId }: { dataAssemblyId: string }) => {
+      if (dataAssemblyId === 'parent') await parent
+      if (dataAssemblyId === 'other') finishOther()
+      return { sys: { id: dataAssemblyId } }
+    })
+
+    const importing = run(client, drafts, published)
+    await other
+    const startedWhileParentWasPending = client.dataAssembly.unpublish.mock.calls.map(([params]) => params.dataAssemblyId)
+    finishParent()
+    await importing
+
+    expect(startedWhileParentWasPending).toEqual(['parent', 'other'])
+    expect(client.dataAssembly.unpublish.mock.calls.map(([params]) => [params.dataAssemblyId, params.version]))
+      .toEqual([['parent', 9], ['other', 9], ['child', 9]])
+  })
+
+  test('logs a failed published read with the assembly ID and still unpublishes unrelated assemblies', async () => {
+    const { client, drafts, published } = setupReimport()
+    const readError = new Error('Published assembly read failed')
+    client.dataAssembly.getPublished.mockImplementation(async ({ dataAssemblyId }: { dataAssemblyId: string }) => {
+      if (dataAssemblyId === 'parent') throw readError
+      return published.find(({ sys }) => sys.id === dataAssemblyId)
+    })
+    const emitSpy = jest.spyOn(logEmitter, 'emit')
+    try {
+      await run(client, drafts, published)
+      expect(emitSpy).toHaveBeenCalledWith('error', readError)
+      expect(readError).toHaveProperty('entity.sys.id', 'parent')
+      expect(client.dataAssembly.unpublish.mock.calls.map(([params]) => params.dataAssemblyId)).toEqual(['child', 'other'])
+    } finally {
+      emitSpy.mockRestore()
+    }
+  })
+
+  test('skips publish and unpublish requests when skipContentPublishing is set', async () => {
+    const { client, drafts, published } = setupReimport()
+    await run(client, [drafts[0], drafts[1], published[2]], published, true)
+
+    expect(client.dataAssembly.update).toHaveBeenCalledTimes(3)
+    expect(client.dataAssembly.publish).not.toHaveBeenCalled()
+    expect(client.dataAssembly.getPublished).not.toHaveBeenCalled()
+    expect(client.dataAssembly.unpublish).not.toHaveBeenCalled()
   })
 })
 

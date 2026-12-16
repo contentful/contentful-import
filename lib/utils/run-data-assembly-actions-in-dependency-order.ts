@@ -6,7 +6,8 @@ import topologicalSort from './topological-sort'
 
 export default async function runDataAssemblyActionsInDependencyOrder<T> (
   assemblies: DataAssemblyProps[],
-  action: (assembly: DataAssemblyProps) => Promise<T>
+  action: (assembly: DataAssemblyProps) => Promise<T>,
+  order: 'dependencies-first' | 'dependents-first' = 'dependencies-first'
 ): Promise<T[]> {
   const nodes = assemblies.map((assembly, index) => ({ assembly, key: String(index), prerequisites: new Set<string>() }))
   const byId = new Map(nodes.map((node) => [node.assembly?.sys?.id, node]))
@@ -17,7 +18,12 @@ export default async function runDataAssemblyActionsInDependencyOrder<T> (
       const id = typeof urn === 'string' ? urn.match(/\/dataAssemblies\/([^/]+)$/)?.[1] : undefined
       if (!id || id === node.assembly.sys?.id) continue
       const dependency = byId.get(id)
-      if (dependency) node.prerequisites.add(dependency.key)
+      if (!dependency) continue
+      if (order === 'dependents-first') {
+        dependency.prerequisites.add(node.key)
+      } else {
+        node.prerequisites.add(dependency.key)
+      }
     }
   }
 

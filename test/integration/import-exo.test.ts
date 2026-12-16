@@ -1,7 +1,7 @@
-import { createClient } from 'contentful-management'
+import { createClient, type PlainClientAPI } from 'contentful-management'
 
 import runContentfulImport from '../../dist/index'
-import { buildExoContent, buildUnpublishedComponentContent, EXO_FIXTURE_IDS } from './utils/exo.utils'
+import { buildExoContent, buildNestedDataAssemblyContent, buildUnpublishedComponentContent, EXO_FIXTURE_IDS } from './utils/exo.utils'
 
 const managementToken = process.env.MANAGEMENT_TOKEN as string
 const orgId = process.env.ORG_ID as string
@@ -181,6 +181,47 @@ describe('Importing with includeExperienceOrchestration: false', () => {
     await expect(
       plainClient.component.get({ spaceId, environmentId, componentId: EXO_FIXTURE_IDS.componentId })
     ).rejects.toThrow('The resource could not be found')
+  })
+})
+
+describe('Importing nested Data Assemblies', () => {
+  let spaceId: string
+  let plainClient: PlainClientAPI
+
+  beforeAll(async () => {
+    plainClient = createClient({ accessToken: managementToken })
+    const space = await plainClient.space.create({ organizationId: orgId }, { name: 'IMPORT [AUTO] TOOL EXO ASSEMBLIES TMP' })
+    spaceId = space.sys.id
+  })
+
+  afterAll(async () => {
+    if (spaceId) await plainClient.space.delete({ spaceId })
+  })
+
+  test('imports and unpublishes nested assemblies with a template and Experience', async () => {
+    const options = { spaceId, environmentId, managementToken, includeExperienceOrchestration: true, useVerboseRenderer: true }
+    const content = buildNestedDataAssemblyContent(true)
+    const assemblyIds = content.dataAssemblies.map(({ sys }) => sys.id)
+    const experienceTemplateId = content.experienceTemplates[0].sys.id
+    const experienceId = content.experiences[0].sys.id
+    const target = { spaceId, environmentId }
+    const readEntities = () => Promise.all([
+      ...assemblyIds.map((dataAssemblyId) => plainClient.dataAssembly.get({ ...target, dataAssemblyId })),
+      plainClient.experienceTemplate.get({ ...target, experienceTemplateId }),
+      plainClient.experience.get({ ...target, experienceId })
+    ])
+
+    await runContentfulImport({ ...options, content })
+
+    const published = await readEntities()
+    expect(published.map(({ sys }) => sys.id)).toEqual([...assemblyIds, experienceTemplateId, experienceId])
+    expect(published.every(({ sys }) => sys.publishedVersion)).toBe(true)
+
+    await runContentfulImport({ ...options, content: buildNestedDataAssemblyContent(false) })
+
+    const drafts = await readEntities()
+    expect(drafts.map(({ sys }) => sys.publishedVersion)).toEqual([undefined, undefined, undefined, undefined])
+    expect(drafts[0]).toHaveProperty('resolvers', {})
   })
 })
 

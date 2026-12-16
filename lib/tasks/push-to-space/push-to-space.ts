@@ -887,12 +887,30 @@ export default function pushToSpace({
     {
       title: 'Unpublishing Data Assemblies',
       task: wrapTask(async (ctx: { data: { dataAssemblies: DataAssemblyProps[] } }) => {
-        const entitiesToUnpublish = filterExoEntitiesToUnpublish(ctx.data.dataAssemblies, sourceData.dataAssemblies || [])
-        await Promise.all(entitiesToUnpublish.map((entity) =>
-          unpublishExoEntity<DataAssemblyProps>('DataAssembly', entity, () => client.dataAssembly.unpublish(
-            { spaceId, environmentId, dataAssemblyId: entity.sys.id, version: entity.sys.version }
-          ))
-        ))
+        let entitiesToUnpublish = filterExoEntitiesToUnpublish(ctx.data.dataAssemblies, sourceData.dataAssemblies || [])
+        if (entitiesToUnpublish.length > 1) {
+          const published = await Promise.all(entitiesToUnpublish.map(async (entity) => {
+            try {
+              const snapshot: DataAssemblyProps = await requestQueue.add(() =>
+                client.dataAssembly.getPublished({ spaceId, environmentId, dataAssemblyId: entity.sys.id })
+              )
+              // Saving a draft can remove a link that still exists in the published version.
+              return { ...entity, resolvers: snapshot.resolvers }
+            } catch (err: any) {
+              err.entity = entity
+              logEmitter.emit('error', err)
+              return null
+            }
+          }))
+          entitiesToUnpublish = published.filter((entity): entity is DataAssemblyProps => entity !== null)
+        }
+        await runDataAssemblyActionsInDependencyOrder(
+          entitiesToUnpublish,
+          (entity) => unpublishExoEntity<DataAssemblyProps>('DataAssembly', entity, () => requestQueue.add(() =>
+            client.dataAssembly.unpublish({ spaceId, environmentId, dataAssemblyId: entity.sys.id, version: entity.sys.version })
+          )),
+          'dependents-first'
+        )
       }),
       skip: () => !includeExperienceOrchestration || skipContentPublishing || !(sourceData.dataAssemblies || []).length
     },
