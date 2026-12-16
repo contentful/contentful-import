@@ -24,6 +24,7 @@ import * as publishing from './publishing'
 import * as releases from './releases'
 import type { DestinationData, TransformedSourceData, Resources, TransformedAsset } from '../../types'
 import { GRAPHQL_SCHEMA_STALE_DELAYS_MS, isGraphQLSchemaStaleError } from '../../utils/graphql-schema-backoff'
+import runDataAssemblyActionsInDependencyOrder from '../../utils/run-data-assembly-actions-in-dependency-order'
 import sortComponentsAndFragments, { nodeKey } from '../../utils/sort-components-and-fragments'
 import { filterExoEntitiesToPublish, filterExoEntitiesToUnpublish, publishExoEntity, unpublishExoEntity, filterVariantsToPublish, filterVariantsToArchive, publishVariant, archiveVariant } from '../../utils/publish-exo-entities'
 import { sortOrReport } from '../../utils/sort-or-report'
@@ -543,31 +544,24 @@ export default function pushToSpace({
     {
       title: 'Importing Data Assemblies',
       task: wrapTask(async (ctx) => {
-        const results = await Promise.all((sourceData.dataAssemblies || []).map(async (entity) => {
+        const results = await runDataAssemblyActionsInDependencyOrder(sourceData.dataAssemblies || [], async (entity) => {
           try {
             const existing = destinationDataById.dataAssemblies?.get(entity.sys.id)
             const payload: UpdateDataAssemblyProps = omitSys(entity)
-            let result
-            if (existing) {
-              result = await withGraphQLSchemaBackoff(() => client.dataAssembly.update(
-                { spaceId, environmentId, dataAssemblyId: entity.sys.id, version: existing.sys.version },
+            const result = await withGraphQLSchemaBackoff(() => requestQueue.add(() =>
+              client.dataAssembly.update(
+                { spaceId, environmentId, dataAssemblyId: entity.sys.id, ...(existing && { version: existing.sys.version }) },
                 payload
-              ))
-              logEmitter.emit('info', `UPDATE DataAssembly ${entity.sys.id}`)
-            } else {
-              result = await withGraphQLSchemaBackoff(() => client.dataAssembly.update(
-                { spaceId, environmentId, dataAssemblyId: entity.sys.id },
-                payload
-              ))
-              logEmitter.emit('info', `CREATE DataAssembly ${entity.sys.id}`)
-            }
+              )
+            ))
+            logEmitter.emit('info', `${existing ? 'UPDATE' : 'CREATE'} DataAssembly ${entity.sys.id}`)
             return result
           } catch (err: any) {
             err.entity = entity
             logEmitter.emit('error', err)
             return null
           }
-        }))
+        })
         ctx.data.dataAssemblies = results.filter(Boolean)
       }),
       skip: () => !includeExperienceOrchestration || !(sourceData.dataAssemblies || []).length
@@ -576,11 +570,11 @@ export default function pushToSpace({
       title: 'Publishing Data Assemblies',
       task: wrapTask(async (ctx: { data: { dataAssemblies: DataAssemblyProps[], publishedDataAssemblies: DataAssemblyProps[] } }) => {
         const entitiesToPublish = filterExoEntitiesToPublish(ctx.data.dataAssemblies, sourceData.dataAssemblies || [])
-        const results = await Promise.all(entitiesToPublish.map((entity) =>
-          publishExoEntity<DataAssemblyProps>('DataAssembly', entity, () => client.dataAssembly.publish(
-            { spaceId, environmentId, dataAssemblyId: entity.sys.id, version: entity.sys.version }
+        const results = await runDataAssemblyActionsInDependencyOrder(entitiesToPublish, (entity) =>
+          publishExoEntity<DataAssemblyProps>('DataAssembly', entity, () => requestQueue.add(() =>
+            client.dataAssembly.publish({ spaceId, environmentId, dataAssemblyId: entity.sys.id, version: entity.sys.version })
           ))
-        ))
+        )
         ctx.data.publishedDataAssemblies = results.filter((entity): entity is DataAssemblyProps => entity !== null)
       }),
       skip: () => !includeExperienceOrchestration || skipContentPublishing || !(sourceData.dataAssemblies || []).length
