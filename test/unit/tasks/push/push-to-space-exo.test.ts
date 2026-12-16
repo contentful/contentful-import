@@ -1191,19 +1191,32 @@ describe('Ordering Data Assembly actions', () => {
       .toEqual([['parent', 9], ['other', 9], ['child', 9]])
   })
 
-  test('logs a failed published read with the assembly ID and still unpublishes unrelated assemblies', async () => {
+  test.each([
+    { previousVersion: 2, order: ['parent', 'other', 'child'], childBlocked: false },
+    { previousVersion: 3, order: ['child', 'parent', 'other'], childBlocked: true }
+  ])('attempts all unpublishes after a failed published read (previous version $previousVersion)', async ({ previousVersion, order, childBlocked }) => {
     const { client, drafts, published } = setupReimport()
+    published[1].sys.version = previousVersion
     const readError = new Error('Published assembly read failed')
+    const unpublishError = new Error('The published parent still references this assembly')
     client.dataAssembly.getPublished.mockImplementation(async ({ dataAssemblyId }: { dataAssemblyId: string }) => {
       if (dataAssemblyId === 'parent') throw readError
       return published.find(({ sys }) => sys.id === dataAssemblyId)
+    })
+    let parentUnpublished = false
+    client.dataAssembly.unpublish.mockImplementation(async ({ dataAssemblyId }: { dataAssemblyId: string }) => {
+      if (dataAssemblyId === 'child' && !parentUnpublished) throw unpublishError
+      if (dataAssemblyId === 'parent') parentUnpublished = true
+      return { sys: { id: dataAssemblyId } }
     })
     const emitSpy = jest.spyOn(logEmitter, 'emit')
     try {
       await run(client, drafts, published)
       expect(emitSpy).toHaveBeenCalledWith('error', readError)
       expect(readError).toHaveProperty('entity.sys.id', 'parent')
-      expect(client.dataAssembly.unpublish.mock.calls.map(([params]) => params.dataAssemblyId)).toEqual(['child', 'other'])
+      expect(client.dataAssembly.unpublish.mock.calls.map(([params]) => [params.dataAssemblyId, params.version]))
+        .toEqual(order.map((id) => [id, 9]))
+      expect(emitSpy.mock.calls.some(([level, error]) => level === 'error' && error === unpublishError)).toBe(childBlocked)
     } finally {
       emitSpy.mockRestore()
     }

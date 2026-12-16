@@ -889,7 +889,7 @@ export default function pushToSpace({
       task: wrapTask(async (ctx: { data: { dataAssemblies: DataAssemblyProps[] } }) => {
         let entitiesToUnpublish = filterExoEntitiesToUnpublish(ctx.data.dataAssemblies, sourceData.dataAssemblies || [])
         if (entitiesToUnpublish.length > 1) {
-          const published = await Promise.all(entitiesToUnpublish.map(async (entity) => {
+          entitiesToUnpublish = await Promise.all(entitiesToUnpublish.map(async (entity) => {
             try {
               const snapshot: DataAssemblyProps = await requestQueue.add(() =>
                 client.dataAssembly.getPublished({ spaceId, environmentId, dataAssemblyId: entity.sys.id })
@@ -899,10 +899,16 @@ export default function pushToSpace({
             } catch (err) {
               const error = err instanceof Error ? err : new Error(String(err))
               logEmitter.emit('error', Object.assign(error, { entity }))
-              return null
+              const previous: DataAssemblyProps | undefined = destinationDataById.dataAssemblies?.get(entity.sys.id)
+              const publishedVersion = entity.sys.publishedVersion
+              // Immediately after publishing, the draft is one version ahead and has the same links.
+              if (previous && publishedVersion !== undefined &&
+                previous.sys.publishedVersion === publishedVersion && previous.sys.version === publishedVersion + 1) {
+                return { ...entity, resolvers: previous.resolvers }
+              }
+              return entity
             }
           }))
-          entitiesToUnpublish = published.filter((entity): entity is DataAssemblyProps => entity !== null)
         }
         await runDataAssemblyActionsInDependencyOrder(
           entitiesToUnpublish,
