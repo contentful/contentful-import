@@ -33,9 +33,9 @@ DesignTokens feed into ComponentType/Template/Fragment/Experience via design pro
 | Entity         | References                                                      | Referenced by                                              |
 |----------------|-----------------------------------------------------------------|------------------------------------------------------------|
 | DesignToken    | nothing                                                         | ComponentTypes, Templates, Fragments, Experiences          |
-| DataAssembly   | nothing                                                         | ComponentTypes, Fragments, Experiences                     |
+| DataAssembly   | Other DataAssemblies                                            | DataAssemblies, ComponentTypes, Templates, Fragments, Experiences |
 | ComponentType  | DataAssemblies, DesignTokens, other ComponentTypes, Fragments   | ComponentTypes, Templates, Fragments, Experiences          |
-| Template       | ComponentTypes, Fragments, DesignTokens                         | Experiences                                                |
+| Template       | ComponentTypes, Fragments, DesignTokens, DataAssemblies         | Experiences                                                |
 | Fragment       | ComponentTypes, DataAssemblies, DesignTokens, other Fragments   | ComponentTypes, Templates, Fragments, Experiences          |
 | Experience     | Templates, Fragments, DataAssemblies, DesignTokens              | nothing                                                    |
 
@@ -56,12 +56,14 @@ ExO entities have a stricter contract: the CMA validates references **at create 
 
 This means the import order must respect the dependency graph above:
 
-1. **DataAssemblies** and **DesignTokens** — no dependencies on each other or on any other ExO type; either can be imported before the other with no ordering risk
+1. When the import includes nested DataAssemblies, the importer saves and publishes each dependency before the DataAssemblies that use it. DesignTokens have no dependency on DataAssemblies.
 2. **ComponentTypes and Fragments** — imported together in one dependency-sorted pass. They depend on DataAssemblies and DesignTokens (must already exist), and on each other (see "Why Cross-Type Sorting Is Required")
 3. **Templates** — depend on ComponentTypes, Fragments, and DesignTokens
 4. **Experiences** — depend on Templates, Fragments, DataAssemblies, and DesignTokens
 
 Unpublishing runs in the reverse order: Experiences → Templates → ComponentTypes and Fragments → DataAssemblies. A Fragment must not be unpublished before the Templates that embed it.
+
+When a re-import needs to unpublish multiple DataAssemblies, the importer reads the destination's published versions to find their references. It unpublishes each dependent DataAssembly before the DataAssemblies it references. The API can reject an unpublish if another published entity still references the DataAssembly.
 
 ## How ExO Folders Work
 Reference ExO Entity Folders RFC: https://contentful.atlassian.net/wiki/x/3BOCgAE
@@ -144,7 +146,7 @@ Before the ExO entities are upserted, every source entity's `metadata.concepts[]
 
 ## Why Cross-Type Sorting Is Required
 
-DataAssemblies, DesignTokens, Templates, and Experiences have no dependencies within their own type and can be imported in parallel. ComponentTypes and Fragments are different, because their dependencies cross types:
+DesignTokens, Templates, and Experiences have no dependencies within their own type and can be imported in parallel. ComponentTypes and Fragments have dependencies that cross types:
 
 - A "Page" ComponentType can slot in a "Hero" ComponentType (CT → CT).
 - A composed ComponentType can embed a Fragment in its `componentTree`, and that Fragment can itself be based on another ComponentType (CT → Fragment → CT).
