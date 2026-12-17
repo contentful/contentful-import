@@ -6,6 +6,7 @@ const EXO_CRN_PREFIX = 'crn:contentful:::experience:spaces/$self/environments/$s
 
 const entityPaths: Record<string, string> = {
   'Contentful:Component': 'components',
+  'Contentful:DataAssembly': 'dataAssemblies',
   'Contentful:ExperienceTemplate': 'experienceTemplates'
 }
 
@@ -164,6 +165,41 @@ export function buildExoContent (ids: ExoFixtureIds) {
         ]
       }
     ]
+  }
+}
+
+export function buildNestedDataAssemblyContent (published: boolean) {
+  const content = buildExoContent(EXO_FIXTURE_IDS)
+  const publishState = { publishedVersion: published ? 1 : undefined }
+  const child = {
+    ...content.dataAssemblies[0],
+    sys: { ...content.dataAssemblies[0].sys, ...publishState },
+    return: { title: { $literal: 'static value' } }
+  }
+  const parent = {
+    ...child,
+    sys: { ...child.sys, id: 'exo-nested-data-assembly' },
+    name: `${TEST_PREFIX} Nested Data Assembly`,
+    resolvers: published
+      ? {
+          child: {
+            source: 'Contentful:DataAssembly',
+            dataAssembly: makeResourceLink('Contentful:DataAssembly', child.sys.id)
+          }
+        }
+      : {},
+    return: published ? { title: { $from: '$resolvers/child/title' } } : child.return
+  }
+  const template = content.experienceTemplates[0]
+  const { sys, name, description, designProperties } = content.experiences[0]
+  return {
+    dataAssemblies: published ? [parent, child] : [child, parent],
+    experienceTemplates: [{
+      ...template,
+      sys: { ...template.sys, ...publishState },
+      dataAssemblies: [makeResourceLink('Contentful:DataAssembly', parent.sys.id)]
+    }],
+    experiences: [{ sys: { ...sys, ...publishState }, name, description, designProperties }]
   }
 }
 

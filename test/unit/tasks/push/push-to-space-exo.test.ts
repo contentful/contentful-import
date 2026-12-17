@@ -1071,6 +1071,168 @@ describe('Unpublishing Components and Experience Fragments: Component unpublish'
   })
 })
 
+describe('Ordering Data Assembly actions', () => {
+  function assembly (id: string, dependency?: string, publishedVersion?: number): DataAssemblyProps {
+    return {
+      sys: { id, type: 'DataAssembly', version: 1, publishedVersion },
+      resolvers: dependency
+        ? {
+            child: {
+              source: 'Contentful:DataAssembly',
+              dataAssembly: {
+                sys: {
+                  type: 'ResourceLink',
+                  linkType: 'Contentful:DataAssembly',
+                  urn: `crn:contentful:::experience:spaces/$self/environments/$self/dataAssemblies/${dependency}`
+                }
+              }
+            }
+          }
+        : {}
+    } as DataAssemblyProps
+  }
+
+  function run (
+    client: ReturnType<typeof mockClient>,
+    dataAssemblies: DataAssemblyProps[],
+    destinationAssemblies: DataAssemblyProps[] = [],
+    skipContentPublishing = false
+  ) {
+    return pushToSpace({
+      sourceData: { ...baseSourceData, dataAssemblies },
+      destinationData: { dataAssemblies: destinationAssemblies },
+      client,
+      spaceId: 'space-1',
+      environmentId: 'master',
+      includeExperienceOrchestration: true,
+      skipContentPublishing,
+      requestQueue
+    }).run({ data: {} })
+  }
+
+  test.each(['update', 'publish'] as const)('waits for the dependency to finish %s and starts independent assemblies', async (action) => {
+    const client = mockClient()
+    const assemblies = [assembly('parent', 'child', 1), assembly('child', undefined, 1), assembly('other', 'outside-import', 1)]
+    let finishChild!: () => void
+    let finishOther!: () => void
+    const child = new Promise<void>((resolve) => { finishChild = resolve })
+    const other = new Promise<void>((resolve) => { finishOther = resolve })
+    const waitForAction = async (id: string) => {
+      if (id === 'child') await child
+      if (id === 'other') finishOther()
+    }
+    client.dataAssembly.update.mockImplementation(async ({ dataAssemblyId }: { dataAssemblyId: string }) => {
+      if (action === 'update') await waitForAction(dataAssemblyId)
+      return assemblies.find(({ sys }) => sys.id === dataAssemblyId)
+    })
+    client.dataAssembly.publish.mockImplementation(async ({ dataAssemblyId }: { dataAssemblyId: string }) => {
+      if (action === 'publish') await waitForAction(dataAssemblyId)
+      return assemblies.find(({ sys }) => sys.id === dataAssemblyId)
+    })
+
+    const importing = run(client, assemblies)
+    await other
+    const startedWhileChildWasPending = client.dataAssembly[action].mock.calls.map(([params]) => params.dataAssemblyId)
+    finishChild()
+    const result = await importing
+
+    expect(startedWhileChildWasPending).toEqual(['child', 'other'])
+    expect(client.dataAssembly[action].mock.calls.map(([params]) => params.dataAssemblyId)).toEqual(['child', 'other', 'parent'])
+    expect(result.data.dataAssemblies).toEqual(assemblies)
+    expect(result.data.publishedDataAssemblies).toEqual(assemblies)
+  })
+
+  test('warns about a cycle and attempts those assemblies after unrelated work', async () => {
+    const client = mockClient()
+    const emitSpy = jest.spyOn(logEmitter, 'emit')
+    try {
+      await run(client, [assembly('a', 'b'), assembly('b', 'a'), assembly('independent')])
+      expect(client.dataAssembly.update.mock.calls.map(([params]) => params.dataAssemblyId)).toEqual(['independent', 'a', 'b'])
+      expect(emitSpy).toHaveBeenCalledWith('warning', expect.stringContaining('cycle: a, b'))
+    } finally {
+      emitSpy.mockRestore()
+    }
+  })
+
+  function setupReimport () {
+    const published = [assembly('child', undefined, 1), assembly('parent', 'child', 1), assembly('other', undefined, 1)]
+    const drafts = published.map(({ sys }) => assembly(sys.id))
+    const client = mockClient()
+    client.dataAssembly.update.mockImplementation(async ({ dataAssemblyId }: { dataAssemblyId: string }) => {
+      const saved = drafts.find(({ sys }) => sys.id === dataAssemblyId)!
+      return { ...saved, sys: { ...saved.sys, version: 9, publishedVersion: 1 } }
+    })
+    client.dataAssembly.getPublished.mockImplementation(async ({ dataAssemblyId }: { dataAssemblyId: string }) =>
+      published.find(({ sys }) => sys.id === dataAssemblyId)
+    )
+    return { client, drafts, published }
+  }
+
+  test('waits for the published dependent to unpublish when the saved draft removed the reference', async () => {
+    const { client, drafts, published } = setupReimport()
+    let finishParent!: () => void
+    let finishOther!: () => void
+    const parent = new Promise<void>((resolve) => { finishParent = resolve })
+    const other = new Promise<void>((resolve) => { finishOther = resolve })
+    client.dataAssembly.unpublish.mockImplementation(async ({ dataAssemblyId }: { dataAssemblyId: string }) => {
+      if (dataAssemblyId === 'parent') await parent
+      if (dataAssemblyId === 'other') finishOther()
+      return { sys: { id: dataAssemblyId } }
+    })
+
+    const importing = run(client, drafts, published)
+    await other
+    const startedWhileParentWasPending = client.dataAssembly.unpublish.mock.calls.map(([params]) => params.dataAssemblyId)
+    finishParent()
+    await importing
+
+    expect(startedWhileParentWasPending).toEqual(['parent', 'other'])
+    expect(client.dataAssembly.unpublish.mock.calls.map(([params]) => [params.dataAssemblyId, params.version]))
+      .toEqual([['parent', 9], ['other', 9], ['child', 9]])
+  })
+
+  test.each([
+    { previousVersion: 2, order: ['parent', 'other', 'child'], childBlocked: false },
+    { previousVersion: 3, order: ['child', 'parent', 'other'], childBlocked: true }
+  ])('attempts all unpublishes after a failed published read (previous version $previousVersion)', async ({ previousVersion, order, childBlocked }) => {
+    const { client, drafts, published } = setupReimport()
+    published[1].sys.version = previousVersion
+    const readError = new Error('Published assembly read failed')
+    const unpublishError = new Error('The published parent still references this assembly')
+    client.dataAssembly.getPublished.mockImplementation(async ({ dataAssemblyId }: { dataAssemblyId: string }) => {
+      if (dataAssemblyId === 'parent') throw readError
+      return published.find(({ sys }) => sys.id === dataAssemblyId)
+    })
+    let parentUnpublished = false
+    client.dataAssembly.unpublish.mockImplementation(async ({ dataAssemblyId }: { dataAssemblyId: string }) => {
+      if (dataAssemblyId === 'child' && !parentUnpublished) throw unpublishError
+      if (dataAssemblyId === 'parent') parentUnpublished = true
+      return { sys: { id: dataAssemblyId } }
+    })
+    const emitSpy = jest.spyOn(logEmitter, 'emit')
+    try {
+      await run(client, drafts, published)
+      expect(emitSpy).toHaveBeenCalledWith('error', readError)
+      expect(readError).toHaveProperty('entity.sys.id', 'parent')
+      expect(client.dataAssembly.unpublish.mock.calls.map(([params]) => [params.dataAssemblyId, params.version]))
+        .toEqual(order.map((id) => [id, 9]))
+      expect(emitSpy.mock.calls.some(([level, error]) => level === 'error' && error === unpublishError)).toBe(childBlocked)
+    } finally {
+      emitSpy.mockRestore()
+    }
+  })
+
+  test('skips publish and unpublish requests when skipContentPublishing is set', async () => {
+    const { client, drafts, published } = setupReimport()
+    await run(client, [drafts[0], drafts[1], published[2]], published, true)
+
+    expect(client.dataAssembly.update).toHaveBeenCalledTimes(3)
+    expect(client.dataAssembly.publish).not.toHaveBeenCalled()
+    expect(client.dataAssembly.getPublished).not.toHaveBeenCalled()
+    expect(client.dataAssembly.unpublish).not.toHaveBeenCalled()
+  })
+})
+
 describe('Unpublishing Data Assemblies', () => {
   test('unpublishes an entity that is published at the destination but draft in the source', async () => {
     const client = mockClient();
