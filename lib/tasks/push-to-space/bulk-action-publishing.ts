@@ -1,0 +1,197 @@
+import { PlainClientAPI } from 'contentful-management'
+import { logEmitter } from 'contentful-batch-libs'
+import {
+  isLocaleScopingUnavailable,
+  isLocalePublishingRejectedError,
+  markLocaleScopingUnavailable
+} from '../../utils/locale-publishing'
+
+// Entry/Asset publish via the Bulk Action API (AIS-1463, AIS-1466). Content types are not
+// a supported Bulk Action entity type and stay on the per-entity path in publishing.ts.
+export const BULK_ACTION_BATCH_SIZE = 200
+export const BULK_ACTION_CONCURRENCY = 5
+const POLL_INTERVAL_MS = 1500
+const POLL_MAX_ATTEMPTS = 120
+
+export function chunk<T> (items: T[], size: number): T[][] {
+  const batches: T[][] = []
+  for (let i = 0; i < items.length; i += size) {
+    batches.push(items.slice(i, i + size))
+  }
+  return batches
+}
+
+export async function waitForBulkAction (
+  client: PlainClientAPI,
+  spaceId: string,
+  environmentId: string,
+  bulkActionId: string,
+  pollIntervalMs = POLL_INTERVAL_MS,
+  maxAttempts = POLL_MAX_ATTEMPTS
+): Promise<any> {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const action: any = await client.bulkAction.get({ spaceId, environmentId, bulkActionId } as any)
+    if (action.sys.status === 'succeeded' || action.sys.status === 'failed') {
+      return action
+    }
+    await new Promise((resolve) => setTimeout(resolve, pollIntervalMs))
+  }
+  throw new Error(`BulkAction ${bulkActionId} polling timed out`)
+}
+
+type BulkPublishResult = { published: any[], needsFallback: any[] }
+
+/**
+ * Whole-entity publish for a batch of Entries/Assets via the Bulk Action API. A batch
+ * that fails or errors is returned wholesale in `needsFallback` - the Bulk Action API
+ * does not report per-item results within a failed batch (an open question from
+ * AIS-1460), so the caller falls those entities back to the existing per-entity
+ * publish path rather than guessing which ones actually failed.
+ */
+export async function runBulkActionPublish (
+  entities: any[],
+  client: PlainClientAPI,
+  spaceId: string,
+  environmentId: string
+): Promise<BulkPublishResult> {
+  const published: any[] = []
+  const needsFallback: any[] = []
+
+  await Promise.all(chunk(entities, BULK_ACTION_BATCH_SIZE).map((batch) => runPublishBatch(batch, client, spaceId, environmentId, published, needsFallback)))
+
+  return { published, needsFallback }
+}
+
+async function runPublishBatch (batch: any[], client: PlainClientAPI, spaceId: string, environmentId: string, published: any[], needsFallback: any[]) {
+  const payload = {
+    entities: {
+      sys: { type: 'Array' as const },
+      items: batch.map((entity) => ({
+        sys: { type: 'Link' as const, linkType: entity.sys.type, id: entity.sys.id, version: entity.sys.version }
+      }))
+    }
+  }
+
+  try {
+    const action = await client.bulkAction.publish({ spaceId, environmentId } as any, payload as any)
+    const completed = await waitForBulkAction(client, spaceId, environmentId, action.sys.id)
+
+    if (completed.sys.status === 'succeeded') {
+      published.push(...batch)
+    } else {
+      logEmitter.emit('warning', `Bulk publish batch of ${batch.length} failed, falling back to per-entity publish: ${JSON.stringify(completed.error)}`)
+      needsFallback.push(...batch)
+    }
+  } catch (err) {
+    logEmitter.emit('warning', `Bulk publish batch of ${batch.length} errored, falling back to per-entity publish: ${err instanceof Error ? err.message : String(err)}`)
+    needsFallback.push(...batch)
+  }
+}
+
+/**
+ * Locale-scoped publish via the Bulk Action V2 API (AIS-1466). Mirrors the fallback
+ * already used for per-entity locale-scoped publish in `publishEntityLocales`
+ * (lib/utils/locale-publishing.ts): a batch the destination rejects (403/400) marks
+ * locale scoping unavailable for the rest of the run - which both halts this run's
+ * remaining batches from attempting V2 and returns the rejected batch in
+ * `needsFallback` so the caller republishes it whole-entity.
+ *
+ * Entitlement (Premium/Enterprise) is expected to have already been checked by the
+ * caller (`ensureLocalePublishingEntitlement`) before this is reached, same as the
+ * existing per-entity locale-scoped publish path.
+ */
+export async function runBulkActionPublishV2 (
+  entities: any[],
+  localesByEntityId: Map<string, string[]>,
+  client: PlainClientAPI,
+  spaceId: string,
+  environmentId: string
+): Promise<BulkPublishResult> {
+  const published: any[] = []
+  const needsFallback: any[] = []
+
+  await Promise.all(chunk(entities, BULK_ACTION_BATCH_SIZE).map((batch) => runPublishV2Batch(batch, localesByEntityId, client, spaceId, environmentId, published, needsFallback)))
+
+  return { published, needsFallback }
+}
+
+async function runPublishV2Batch (batch: any[], localesByEntityId: Map<string, string[]>, client: PlainClientAPI, spaceId: string, environmentId: string, published: any[], needsFallback: any[]) {
+  // Locale scoping may have been marked unavailable by a batch that finished sooner -
+  // skip straight to fallback rather than make a call we already know will be rejected.
+  if (isLocaleScopingUnavailable(client)) {
+    needsFallback.push(...batch)
+    return
+  }
+
+  const payload = {
+    action: 'publish' as const,
+    entities: batch.map((entity) => ({
+      entity: { sys: { type: 'Link' as const, linkType: entity.sys.type, id: entity.sys.id, version: entity.sys.version } },
+      add: { fields: { '*': localesByEntityId.get(entity.sys.id) || [] } }
+    }))
+  }
+
+  try {
+    const action = await client.bulkAction.publishV2({ spaceId, environmentId } as any, payload as any)
+    const completed = await waitForBulkAction(client, spaceId, environmentId, action.sys.id)
+
+    if (completed.sys.status === 'succeeded') {
+      published.push(...batch)
+    } else {
+      logEmitter.emit('warning', `Bulk locale-scoped publish batch of ${batch.length} failed, falling back to whole-entity publish: ${JSON.stringify(completed.error)}`)
+      needsFallback.push(...batch)
+    }
+  } catch (err) {
+    if (isLocalePublishingRejectedError(err)) {
+      markLocaleScopingUnavailable(client, `The destination rejected a locale-scoped Bulk Action, starting with ${batch[0]?.sys?.type} ${batch[0]?.sys?.id}.`)
+    } else {
+      logEmitter.emit('warning', `Bulk locale-scoped publish batch of ${batch.length} errored, falling back to whole-entity publish: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    needsFallback.push(...batch)
+  }
+}
+
+/**
+ * Whole-entity unpublish for a batch of Entries/Assets via the Bulk Action API
+ * (AIS-1467). Not yet wired into the draft-locale demotion step
+ * (`unpublishEntityLocales` in publishing.ts) - that step is per-locale, not
+ * whole-entity, and would need the V2 unpublish payload shape; tracked as a
+ * follow-up rather than silently dropped.
+ */
+export async function runBulkActionUnpublish (
+  entities: any[],
+  client: PlainClientAPI,
+  spaceId: string,
+  environmentId: string
+): Promise<BulkPublishResult> {
+  const published: any[] = []
+  const needsFallback: any[] = []
+
+  await Promise.all(chunk(entities, BULK_ACTION_BATCH_SIZE).map(async (batch) => {
+    const payload = {
+      entities: {
+        sys: { type: 'Array' as const },
+        items: batch.map((entity) => ({
+          sys: { type: 'Link' as const, linkType: entity.sys.type, id: entity.sys.id }
+        }))
+      }
+    }
+
+    try {
+      const action = await client.bulkAction.unpublish({ spaceId, environmentId } as any, payload as any)
+      const completed = await waitForBulkAction(client, spaceId, environmentId, action.sys.id)
+
+      if (completed.sys.status === 'succeeded') {
+        published.push(...batch)
+      } else {
+        logEmitter.emit('warning', `Bulk unpublish batch of ${batch.length} failed, falling back to per-entity unpublish: ${JSON.stringify(completed.error)}`)
+        needsFallback.push(...batch)
+      }
+    } catch (err) {
+      logEmitter.emit('warning', `Bulk unpublish batch of ${batch.length} errored, falling back to per-entity unpublish: ${err instanceof Error ? err.message : String(err)}`)
+      needsFallback.push(...batch)
+    }
+  }))
+
+  return { published, needsFallback }
+}

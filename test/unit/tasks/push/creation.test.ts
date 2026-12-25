@@ -136,8 +136,11 @@ test('Create entries', () => {
       expect(client.entry.createWithId.mock.calls).toHaveLength(1)
       expect(client.entry.create.mock.calls).toHaveLength(1)
       expect(client.entry.update.mock.calls).toHaveLength(1)
-      expect(mockEmit.mock.calls).toHaveLength(3)
+      // Bulk create/update is attempted first; the mock client has no bulk entry
+      // operations endpoint, so each attempt logs a warning before falling back to
+      // the per-entity path exercised below.
       const logLevels = mockEmit.mock.calls.map((args) => args[0])
+      expect(logLevels.filter((level) => level === 'warning')).toHaveLength(2)
       expect(logLevels.indexOf('error') !== -1).toBeFalsy()
     })
 })
@@ -163,8 +166,11 @@ test('Create entries and skip updates', () => {
       expect(client.entry.createWithId.mock.calls).toHaveLength(1)
       expect(client.entry.create.mock.calls).toHaveLength(1)
       expect(client.entry.update.mock.calls).toHaveLength(0)
-      expect(mockEmit.mock.calls).toHaveLength(3)
+      // Bulk create is attempted first; the mock client has no bulk entry operations
+      // endpoint, so the attempt logs a warning before falling back to the per-entity
+      // path exercised below. The skipped entry never reaches the bulk/fallback split.
       const logLevels = mockEmit.mock.calls.map((args) => args[0])
+      expect(logLevels.filter((level) => level === 'warning')).toHaveLength(1)
       expect(logLevels.indexOf('error') !== -1).toBeFalsy()
     })
 })
@@ -208,7 +214,9 @@ test('Create entries and remove unknown fields', () => {
       expect(client.entry.update.mock.calls).toHaveLength(2)
       expect('existingfield' in entries[0].transformed.fields).toBeTruthy()
       expect('gonefield' in entries[0].transformed.fields).toBeFalsy()
-      expect(mockEmit.mock.calls).toHaveLength(1)
+      // Bulk update is attempted first and logs a warning before falling back to the
+      // per-entity path, which is what exercises the UnknownField retry below.
+      expect(mockEmit.mock.calls).toHaveLength(2)
       const logLevels = mockEmit.mock.calls.map((args) => args[0])
       expect(logLevels.indexOf('error') !== -1).toBeFalsy()
     })
@@ -239,13 +247,15 @@ test('Create entries and handle regular errors', () => {
   })
     .then((result) => {
       expect(client.entry.update.mock.calls).toHaveLength(1)
-      expect(mockEmit.mock.calls).toHaveLength(1)
+      // Bulk update is attempted first and logs a warning before falling back to the
+      // per-entity path, which is what surfaces `creationError` below.
+      expect(mockEmit.mock.calls).toHaveLength(2)
       const warningCount = mockEmit.mock.calls.filter((args) => args[0] === 'warning').length
       const errorCount = mockEmit.mock.calls.filter((args) => args[0] === 'error').length
-      expect(warningCount).toBe(0)
+      expect(warningCount).toBe(1)
       expect(errorCount).toBe(1)
-      expect(mockEmit.mock.calls[0][0]).toBe('error')
-      expect(mockEmit.mock.calls[0][1]).toBe(creationError)
+      const errorCall = mockEmit.mock.calls.find((args) => args[0] === 'error')
+      expect(errorCall![1]).toBe(creationError)
       expect(result).toHaveLength(0)
     })
 })

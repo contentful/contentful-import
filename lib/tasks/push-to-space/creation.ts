@@ -5,6 +5,7 @@ import { ContentfulEntityError } from '../../utils/errors'
 import { TransformedSourceData, TransformedSourceDataUnion } from '../../types'
 import PQueue from 'p-queue'
 import { AssetProps, ContentTypeProps, EntryProps, LocaleProps, PlainClientAPI, WebhookProps } from 'contentful-management'
+import { bulkCreateEntries, bulkUpdateEntries } from './bulk-entry-operations'
 
 type CreateEntitiesParams = {
   context: PushToSpaceContext,
@@ -108,14 +109,74 @@ async function createEntitiesInSequence({ context, entities, destinationEntities
 }
 
 /**
- * Creates a list of entries
+ * Creates a list of entries via the Bulk Entry Content Operations API, falling back
+ * to the existing per-entity `createEntry` for anything bulk couldn't handle - entries
+ * skipped outright (`skipUpdates`), and any chunk bulk itself rejected.
  */
 export async function createEntries({ context, entities, destinationEntitiesById, skipUpdates, requestQueue }) {
-  const createdEntries = await Promise.all(entities.map((entry) => {
-    return createEntry({ entry, context, destinationEntitiesById, skipUpdates, requestQueue })
-  }))
+  const { client, spaceId, environmentId } = context
+
+  const toCreate: any[] = []
+  const toUpdate: any[] = []
+  const createdEntries: any[] = []
+  const entryByTransformedId = new Map<string, any>()
+
+  for (const entry of entities) {
+    const destinationEntry = getDestinationEntityForSourceEntity(destinationEntitiesById, entry.transformed)
+
+    if (destinationEntry && skipUpdates) {
+      creationSuccessNotifier('skip', entry.transformed)
+      createdEntries.push(entry.transformed)
+      continue
+    }
+
+    entryByTransformedId.set(entry.transformed.sys.id, entry)
+
+    if (destinationEntry) {
+      toUpdate.push(assign({}, entry.transformed, { sys: assign({}, entry.transformed.sys, { version: destinationEntry.sys.version }) }))
+    } else {
+      toCreate.push(entry.transformed)
+    }
+  }
+
+  if (toCreate.length > 0) {
+    const { succeeded, failed } = await bulkCreateEntries(toCreate, client, spaceId, environmentId)
+
+    for (const entry of succeeded) {
+      // The Bulk Entry Content Operations API doesn't return the created entity, only
+      // success/failure per item - a newly created entry is always version 1.
+      const created = assign({}, entry, { sys: assign({}, entry.sys, { version: 1 }) })
+      creationSuccessNotifier('create', created)
+      createdEntries.push(created)
+    }
+
+    await createFallbackEntries(failed, entryByTransformedId, context, destinationEntitiesById, skipUpdates, requestQueue, createdEntries)
+  }
+
+  if (toUpdate.length > 0) {
+    const { succeeded, failed } = await bulkUpdateEntries(toUpdate, client, spaceId, environmentId)
+
+    for (const entry of succeeded) {
+      // Same limitation as create: assume the version the update was sent at, +1.
+      const updated = assign({}, entry, { sys: assign({}, entry.sys, { version: entry.sys.version + 1 }) })
+      creationSuccessNotifier('update', updated)
+      createdEntries.push(updated)
+    }
+
+    await createFallbackEntries(failed, entryByTransformedId, context, destinationEntitiesById, skipUpdates, requestQueue, createdEntries)
+  }
 
   return createdEntries.filter((entry) => entry)
+}
+
+async function createFallbackEntries(failedTransformedEntries: any[], entryByTransformedId: Map<string, any>, context: PushToSpaceContext, destinationEntitiesById: Map<string, any>, skipUpdates: boolean | undefined, requestQueue: PQueue, createdEntries: any[]) {
+  await Promise.all(failedTransformedEntries.map(async (transformedEntry) => {
+    const entry = entryByTransformedId.get(transformedEntry.sys.id)
+    const createdEntry = await createEntry({ entry, context, destinationEntitiesById, skipUpdates, requestQueue })
+    if (createdEntry) {
+      createdEntries.push(createdEntry)
+    }
+  }))
 }
 
 async function createEntry({ entry, context, destinationEntitiesById, skipUpdates, requestQueue }) {

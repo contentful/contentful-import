@@ -78,6 +78,7 @@ function buildDefaultNamespaces(): Record<string, Record<string, any>> {
       get: jest.fn().mockResolvedValue({ sys: { type: 'Space' } }),
     },
     raw: {},
+    bulkAction: {},
     concept: {
       get: jest.fn().mockResolvedValue({}),
       createWithId: jest.fn().mockResolvedValue({}),

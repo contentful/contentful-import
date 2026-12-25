@@ -54,10 +54,12 @@ test('Publish entities', () => {
     .then((response) => {
       expect(client.asset.publish.mock.calls).toHaveLength(2)
       expect((response[0] as AssetProps).sys.publishedVersion).toBeTruthy()
-      expect(mockEmit.mock.calls).toHaveLength(4)
+      // Bulk publish is attempted first; the mock client has no Bulk Action endpoint,
+      // so the attempt logs a warning before falling back to the per-entity path.
+      expect(mockEmit.mock.calls).toHaveLength(5)
       const warningCount = mockEmit.mock.calls.filter((args) => args[0] === 'warning').length
       const errorCount = mockEmit.mock.calls.filter((args) => args[0] === 'error').length
-      expect(warningCount).toBe(0)
+      expect(warningCount).toBe(1)
       expect(errorCount).toBe(0)
     })
 })
@@ -83,9 +85,11 @@ test('Only publishes valid entities and does not fail when api error occur', () 
     .then((result) => {
       expect(client.asset.publish.mock.calls).toHaveLength(3)
       expect(result).toHaveLength(2)
+      // Bulk publish is attempted first and logs a warning before falling back to the
+      // per-entity path, which is what surfaces `errorValidation` below.
       const warningCount = mockEmit.mock.calls.filter((args) => args[0] === 'warning').length
       const errorCount = mockEmit.mock.calls.filter((args) => args[0] === 'error').length
-      expect(warningCount).toBe(0)
+      expect(warningCount).toBe(1)
       expect(errorCount).toBe(1)
       const errorCall = mockEmit.mock.calls.find((args) => args[0] === 'error')
       expect(errorCall![1]).toBe(errorValidation)
@@ -113,9 +117,11 @@ test('Aborts publishing queue when all publishes fail', () => {
     .then((result) => {
       expect(client.asset.publish.mock.calls).toHaveLength(2)
       expect(result).toHaveLength(0)
+      // Bulk publish is attempted first and logs a warning before falling back to the
+      // per-entity path, which is what surfaces the two `errorValidation` errors below.
       const warningCount = mockEmit.mock.calls.filter((args) => args[0] === 'warning').length
       const errorCount = mockEmit.mock.calls.filter((args) => args[0] === 'error').length
-      expect(warningCount).toBe(0)
+      expect(warningCount).toBe(1)
       expect(errorCount).toBe(3)
       const lastLogIndex = mockEmit.mock.calls.length - 1
       expect(mockEmit.mock.calls[lastLogIndex][0]).toBe('info')
@@ -144,9 +150,11 @@ test('Aborts publishing queue when some publishes fail', () => {
     .then((result) => {
       expect(client.asset.publish.mock.calls).toHaveLength(3)
       expect(result).toHaveLength(1)
+      // Bulk publish is attempted first and logs a warning before falling back to the
+      // per-entity path, which is what surfaces the two `errorValidation` errors below.
       const warningCount = mockEmit.mock.calls.filter((args) => args[0] === 'warning').length
       const errorCount = mockEmit.mock.calls.filter((args) => args[0] === 'error').length
-      expect(warningCount).toBe(0)
+      expect(warningCount).toBe(1)
       expect(errorCount).toBe(3)
       const lastLogIndex = mockEmit.mock.calls.length - 1
       expect(mockEmit.mock.calls[lastLogIndex][0]).toBe('info')
@@ -521,9 +529,12 @@ describe('a destination that cannot honour a locale scope', () => {
     // No demotion is attempted once locale scoping is off - it would be rejected too.
     expect(client.entry.unpublish).not.toHaveBeenCalled()
 
+    // Bulk locale-scoped publish is attempted first and logs its own warning before
+    // falling back to the per-entity path, which is what surfaces the "Settings >
+    // Locales" warning below.
     const warnings = mockEmit.mock.calls.filter((args) => args[0] === 'warning')
-    expect(warnings).toHaveLength(1)
-    expect(String(warnings[0][1])).toMatch(/Settings > Locales > Publishing options/)
+    expect(warnings).toHaveLength(2)
+    expect(warnings.some((args) => String(args[1]).match(/Settings > Locales > Publishing options/))).toBe(true)
 
     const errors = mockEmit.mock.calls.filter((args) => args[0] === 'error')
     expect(errors).toHaveLength(0)
@@ -554,7 +565,9 @@ describe('a destination that cannot honour a locale scope', () => {
     })
 
     expect(result).toHaveLength(1)
-    expect(mockEmit.mock.calls.filter((args) => args[0] === 'warning')).toHaveLength(1)
+    // One warning from the failed bulk locale-scoped attempt, one from the per-entity
+    // entitlement latch.
+    expect(mockEmit.mock.calls.filter((args) => args[0] === 'warning')).toHaveLength(2)
   })
 
   test('a 400 rejection is treated the same as a 403', async () => {
@@ -579,7 +592,9 @@ describe('a destination that cannot honour a locale scope', () => {
     })
 
     expect(result).toHaveLength(1)
-    expect(mockEmit.mock.calls.filter((args) => args[0] === 'warning')).toHaveLength(1)
+    // One warning from the failed bulk locale-scoped attempt, one from the per-entity
+    // entitlement latch.
+    expect(mockEmit.mock.calls.filter((args) => args[0] === 'warning')).toHaveLength(2)
   })
 
   test('a non-rejectable error is still reported rather than silently downgraded', async () => {
@@ -602,7 +617,9 @@ describe('a destination that cannot honour a locale scope', () => {
 
     expect(result).toHaveLength(0)
     expect(mockEmit.mock.calls.filter((args) => args[0] === 'error').length).toBeGreaterThan(0)
-    expect(mockEmit.mock.calls.filter((args) => args[0] === 'warning')).toHaveLength(0)
+    // The one warning here is from the failed bulk locale-scoped attempt, not from
+    // the 422 - a non-rejectable error must still surface as an error, not a warning.
+    expect(mockEmit.mock.calls.filter((args) => args[0] === 'warning')).toHaveLength(1)
   })
 
   // Ethan's repro: the destination is entitled but the environment is still on

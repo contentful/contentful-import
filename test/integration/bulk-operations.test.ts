@@ -9,20 +9,10 @@ import { buildExoContent, EXO_FIXTURE_IDS } from './utils/exo.utils'
 // built in code per scenario, one throwaway space per describe block, no
 // large static fixture file.
 //
-// `useBulkOperations` below is a PLACEHOLDER, not a real public option. It
-// does not exist on `RunContentfulImportParams`, so every test in this file
-// currently fails ts-jest's type check (TS2353, "does not exist in type...")
-// before any test can even run - that is expected and deliberate: these
-// tests are written against the target behavior from
-// AIS-1463/AIS-1464/AIS-1466, not against what main does today.
-//
 // Per the ADR (docs/ADRs/2026-12-24-bulk-operations-for-import.md), bulk
-// operations are meant to be the DEFAULT behavior, not something a caller
-// opts into - entitlement gaps and batch failures fall back automatically.
-// So this placeholder should not be renamed to a real option once that
-// lands; it should be DELETED, and every call site below should become a
-// plain `runContentfulImport({...})` like the rest of this repo's
-// integration tests, with bulk behavior happening implicitly underneath.
+// operations are the DEFAULT behavior - there is no option to opt in. Every
+// call below is a plain `runContentfulImport({...})`; entitlement gaps and
+// batch failures fall back to the per-entity path automatically underneath.
 // --------------------------------------------------------------------------
 
 const managementToken = process.env.MANAGEMENT_TOKEN as string
@@ -78,9 +68,7 @@ describe('Bulk entry create', () => {
         ],
         locales: []
       },
-      useVerboseRenderer: true,
-      // Provisional - see file header. Not a real option yet.
-      useBulkOperations: true
+      useVerboseRenderer: true
     })
   })
 
@@ -128,9 +116,7 @@ describe('Bulk entry update', () => {
         entries: [buildEntry('bulk-update-entry-1', 'Updated title')],
         locales: []
       },
-      useVerboseRenderer: true,
-      // Provisional - see file header. Not a real option yet.
-      useBulkOperations: true
+      useVerboseRenderer: true
     })
   })
 
@@ -179,9 +165,7 @@ describe('Bulk whole-entity publish (entries + assets)', () => {
         ],
         locales: []
       },
-      useVerboseRenderer: true,
-      // Provisional - see file header. Not a real option yet.
-      useBulkOperations: true
+      useVerboseRenderer: true
     })
   })
 
@@ -235,9 +219,7 @@ describe('Bulk locale-scoped publish', () => {
           }
         ]
       },
-      useVerboseRenderer: true,
-      // Provisional - see file header. Not a real option yet.
-      useBulkOperations: true
+      useVerboseRenderer: true
     })
   })
 
@@ -284,9 +266,7 @@ describe('ExO entities alongside bulk operations (regression)', () => {
         ...buildExoContent(EXO_FIXTURE_IDS)
       },
       includeExperienceOrchestration: true,
-      useVerboseRenderer: true,
-      // Provisional - see file header. Not a real option yet.
-      useBulkOperations: true
+      useVerboseRenderer: true
     })
   })
 
