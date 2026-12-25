@@ -9,14 +9,20 @@ import { buildExoContent, EXO_FIXTURE_IDS } from './utils/exo.utils'
 // built in code per scenario, one throwaway space per describe block, no
 // large static fixture file.
 //
-// `useBulkOperations` below is a PROVISIONAL option name. It does not exist
-// on `RunContentfulImportParams` yet, so every test in this file currently
-// fails ts-jest's type check (TS2353, "does not exist in type...") before any
-// test can even run - that is expected and deliberate: these tests are
-// written against the target behavior from AIS-1463/AIS-1464/AIS-1466, not
-// against what main does today. Once that option (whatever it ends up being
-// named) is added to the public type, update every `useBulkOperations: true`
-// below to match and the suite should start actually running.
+// `useBulkOperations` below is a PLACEHOLDER, not a real public option. It
+// does not exist on `RunContentfulImportParams`, so every test in this file
+// currently fails ts-jest's type check (TS2353, "does not exist in type...")
+// before any test can even run - that is expected and deliberate: these
+// tests are written against the target behavior from
+// AIS-1463/AIS-1464/AIS-1466, not against what main does today.
+//
+// Per the ADR (docs/ADRs/2026-12-24-bulk-operations-for-import.md), bulk
+// operations are meant to be the DEFAULT behavior, not something a caller
+// opts into - entitlement gaps and batch failures fall back automatically.
+// So this placeholder should not be renamed to a real option once that
+// lands; it should be DELETED, and every call site below should become a
+// plain `runContentfulImport({...})` like the rest of this repo's
+// integration tests, with bulk behavior happening implicitly underneath.
 // --------------------------------------------------------------------------
 
 const managementToken = process.env.MANAGEMENT_TOKEN as string
