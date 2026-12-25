@@ -4,7 +4,7 @@ import { getEntityName, logEmitter } from 'contentful-batch-libs'
 import { ContentfulEntityError } from '../../utils/errors'
 import { TransformedSourceData, TransformedSourceDataUnion } from '../../types'
 import PQueue from 'p-queue'
-import { AssetProps, ContentTypeProps, EntryProps, LocaleProps, PlainClientAPI, WebhookProps } from 'contentful-management'
+import { AssetProps, ContentTypeProps, EntryProps, LocaleProps, PlainClientAPI, TagProps, WebhookProps } from 'contentful-management'
 
 type CreateEntitiesParams = {
   context: PushToSpaceContext,
@@ -186,6 +186,12 @@ function updateDestinationWithSourceData(context: PushToSpaceContext, destinatio
     return client.locale.update(
       { spaceId, environmentId, localeId: destinationEntity.sys.id },
       updated as LocaleProps
+    )
+  }
+  if (type === 'Tag') {
+    return client.tag.update(
+      { spaceId, environmentId, tagId: destinationEntity.sys.id },
+      updated as TagProps
     )
   }
   if (type === 'Webhook') {
