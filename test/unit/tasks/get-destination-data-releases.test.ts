@@ -8,7 +8,7 @@ import { makePlainClientMock } from '../helpers/plain-client-mock'
 
 // Timeline (Releases) is a separate, GA Contentful feature, not part of Experience
 // Orchestration — unlike the ExO entities (see get-destination-data-exo.test.ts), it is
-// fetched unconditionally, regardless of includeExperienceOrchestration.
+// fetched whenever the source data has releases, regardless of includeExperienceOrchestration.
 
 function makeRelease(id: string) {
   return { sys: { id, version: 1 } }
@@ -46,6 +46,8 @@ function makeTimelineEntitlementError() {
 
 const releaseItems = Array.from({ length: 5 }, (_, i) => makeRelease(`rel-${i}`))
 
+const sourceData = { releases: [makeRelease('rel-0')] } as any
+
 const mockClient = makePlainClientMock({
   release: { query: makeCursorResolver(releaseItems) }
 })
@@ -62,7 +64,7 @@ test('returns destination releases fetched via cursor pagination', async () => {
     client: { ...mockClient } as any as PlainClientAPI,
     spaceId: 'space-1',
     environmentId: 'master',
-    sourceData: {},
+    sourceData,
     requestQueue
   })
 
@@ -76,13 +78,40 @@ test('fetches releases even when includeExperienceOrchestration is false', async
     client: { ...mockClient } as any as PlainClientAPI,
     spaceId: 'space-1',
     environmentId: 'master',
-    sourceData: {},
+    sourceData,
     includeExperienceOrchestration: false,
     requestQueue
   })
 
   expect(mockClient.release.query).toHaveBeenCalled()
   expect(result.releases).toHaveLength(releaseItems.length)
+})
+
+test.each([
+  ['no releases key', {}],
+  ['an empty releases list', { releases: [] }]
+])('does not query releases when the source data has %s', async (_, sourceDataWithoutReleases) => {
+  // Without the Timeline entitlement this query fails, which used to fail the whole import
+  const query = jest.fn(() => Promise.reject(makeTimelineEntitlementError()))
+  const onError = jest.fn()
+  logEmitter.on('error', onError)
+
+  let result
+  try {
+    result = await getDestinationData({
+      client: { ...mockClient, release: { query } } as any as PlainClientAPI,
+      spaceId: 'space-1',
+      environmentId: 'master',
+      sourceData: sourceDataWithoutReleases,
+      requestQueue
+    })
+  } finally {
+    logEmitter.off('error', onError)
+  }
+
+  expect(query).not.toHaveBeenCalled()
+  expect(onError).not.toHaveBeenCalled()
+  expect(result!.releases).toEqual([])
 })
 
 test('follows pageNext cursor across multiple pages for releases', async () => {
@@ -96,7 +125,7 @@ test('follows pageNext cursor across multiple pages for releases', async () => {
     client,
     spaceId: 'space-1',
     environmentId: 'master',
-    sourceData: {},
+    sourceData,
     requestQueue
   })
 
@@ -120,7 +149,7 @@ test('degrades gracefully and logs a friendly message when the destination org l
       client,
       spaceId: 'space-1',
       environmentId: 'master',
-      sourceData: {},
+      sourceData,
       requestQueue
     })
   } finally {
@@ -147,7 +176,7 @@ test('degrades gracefully and logs a friendly message when the destination org l
       client,
       spaceId: 'space-1',
       environmentId: 'master',
-      sourceData: {},
+      sourceData,
       requestQueue
     })
   } finally {
@@ -174,7 +203,7 @@ test('a non-entitlement error on releases still degrades gracefully instead of a
       client,
       spaceId: 'space-1',
       environmentId: 'master',
-      sourceData: {},
+      sourceData,
       requestQueue
     })
   } finally {
