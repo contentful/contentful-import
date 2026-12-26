@@ -58,7 +58,7 @@ describe('bulkCreateEntries', () => {
     expect(client.upload.create).toHaveBeenCalledTimes(1)
     expect(client.raw.post).toHaveBeenCalledWith(
       `/spaces/${spaceId}/environments/${environmentId}/bulk_operations/entries/create`,
-      { upload: { sys: { type: 'Link', linkType: 'Upload', id: 'upload-1' } } }
+      { upload: { sys: { type: 'Upload', id: 'upload-1' } } }
     )
   })
 
@@ -152,7 +152,7 @@ describe('bulkUpdateEntries', () => {
     expect(failed).toHaveLength(0)
     expect(client.raw.post).toHaveBeenCalledWith(
       `/spaces/${spaceId}/environments/${environmentId}/bulk_operations/entries/update`,
-      { upload: { sys: { type: 'Link', linkType: 'Upload', id: 'upload-1' } } }
+      { upload: { sys: { type: 'Upload', id: 'upload-1' } } }
     )
 
     const [[, uploadArgs]] = client.upload.create.mock.calls

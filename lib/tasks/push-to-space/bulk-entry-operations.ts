@@ -91,7 +91,7 @@ async function runBulkEntryOperation (
 
       const operation: any = await client.raw.post(
         `/spaces/${spaceId}/environments/${environmentId}/bulk_operations/entries/${action}`,
-        { upload: { sys: { type: 'Link', linkType: 'Upload', id: upload.sys.id } } }
+        { upload: { sys: { type: 'Upload', id: upload.sys.id } } }
       )
 
       const completed = await waitForBulkEntryOperation(client, spaceId, environmentId, operation.sys.id)

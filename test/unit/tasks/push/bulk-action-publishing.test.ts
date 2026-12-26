@@ -133,6 +133,44 @@ describe('runBulkActionPublish', () => {
     expect(published).toHaveLength(0)
     expect(needsFallback).toEqual(entities)
   })
+
+  test('falls back only the entity named in error.details.errors, e.g. an unresolved link', async () => {
+    const client = makeClient()
+    client.bulkAction.publish.mockResolvedValue({ sys: { id: 'action-1', status: 'created' } })
+    client.bulkAction.get.mockResolvedValue({
+      sys: { id: 'action-1', status: 'failed' },
+      error: {
+        sys: { type: 'Error', id: 'BulkActionFailed' },
+        details: {
+          errors: [
+            { entity: { sys: { id: '2' } }, error: { sys: { id: 'UnresolvedLinks' } } }
+          ]
+        }
+      }
+    })
+
+    const entities = [entity('Entry', '1'), entity('Entry', '2')]
+    const { published, needsFallback } = await runBulkActionPublish(entities, client, spaceId, environmentId)
+
+    expect(published).toEqual([entity('Entry', '1')])
+    expect(needsFallback).toEqual([entity('Entry', '2')])
+    expect(mockEmit.mock.calls.some((args) => args[0] === 'warning')).toBe(true)
+  })
+
+  test('falls back the whole batch when the failure has no per-entity detail', async () => {
+    const client = makeClient()
+    client.bulkAction.publish.mockResolvedValue({ sys: { id: 'action-1', status: 'created' } })
+    client.bulkAction.get.mockResolvedValue({
+      sys: { id: 'action-1', status: 'failed' },
+      error: { sys: { type: 'Error', id: 'BulkActionFailed' } }
+    })
+
+    const entities = [entity('Entry', '1'), entity('Entry', '2')]
+    const { published, needsFallback } = await runBulkActionPublish(entities, client, spaceId, environmentId)
+
+    expect(published).toHaveLength(0)
+    expect(needsFallback).toEqual(entities)
+  })
 })
 
 describe('runBulkActionPublishV2', () => {

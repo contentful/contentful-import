@@ -42,11 +42,41 @@ export async function waitForBulkAction (
 type BulkPublishResult = { published: any[], needsFallback: any[] }
 
 /**
+ * A failed BulkAction's `error.details.errors[]` names the specific entity that failed
+ * (`entity.sys.id`), confirmed against a real UnresolvedLinks failure (AIS-1460 follow-up
+ * empirical test) - this is NOT purely batch-level despite the Bulk Action API reference
+ * only documenting a single top-level `error` object. Entities not named in that array are
+ * assumed to have succeeded. Returns null (caller falls back the whole batch) when the
+ * error doesn't have this shape, since that's the only case we can't attribute to specific
+ * entities.
+ */
+function splitBulkActionFailure (batch: any[], error: any): { succeeded: any[], failed: any[] } | null {
+  const perEntityErrors = error?.details?.errors
+  if (!Array.isArray(perEntityErrors) || perEntityErrors.length === 0) {
+    return null
+  }
+
+  const failedIds = new Set(
+    perEntityErrors
+      .map((entityError: any) => entityError?.entity?.sys?.id)
+      .filter((id: any) => typeof id === 'string')
+  )
+  if (failedIds.size === 0) {
+    return null
+  }
+
+  const succeeded: any[] = []
+  const failed: any[] = []
+  for (const entity of batch) {
+    (failedIds.has(entity.sys.id) ? failed : succeeded).push(entity)
+  }
+  return { succeeded, failed }
+}
+
+/**
  * Whole-entity publish for a batch of Entries/Assets via the Bulk Action API. A batch
- * that fails or errors is returned wholesale in `needsFallback` - the Bulk Action API
- * does not report per-item results within a failed batch (an open question from
- * AIS-1460), so the caller falls those entities back to the existing per-entity
- * publish path rather than guessing which ones actually failed.
+ * whose failure names specific entities (see `splitBulkActionFailure`) only falls back
+ * those entities; one that doesn't is returned wholesale in `needsFallback`.
  */
 export async function runBulkActionPublish (
   entities: any[],
@@ -79,8 +109,15 @@ async function runPublishBatch (batch: any[], client: PlainClientAPI, spaceId: s
     if (completed.sys.status === 'succeeded') {
       published.push(...batch)
     } else {
-      logEmitter.emit('warning', `Bulk publish batch of ${batch.length} failed, falling back to per-entity publish: ${JSON.stringify(completed.error)}`)
-      needsFallback.push(...batch)
+      const split = splitBulkActionFailure(batch, completed.error)
+      if (split) {
+        published.push(...split.succeeded)
+        needsFallback.push(...split.failed)
+        logEmitter.emit('warning', `Bulk publish batch: ${split.failed.length}/${batch.length} entities failed and will fall back to per-entity publish: ${JSON.stringify(completed.error)}`)
+      } else {
+        logEmitter.emit('warning', `Bulk publish batch of ${batch.length} failed, falling back to per-entity publish: ${JSON.stringify(completed.error)}`)
+        needsFallback.push(...batch)
+      }
     }
   } catch (err) {
     logEmitter.emit('warning', `Bulk publish batch of ${batch.length} errored, falling back to per-entity publish: ${err instanceof Error ? err.message : String(err)}`)
@@ -138,8 +175,15 @@ async function runPublishV2Batch (batch: any[], localesByEntityId: Map<string, s
     if (completed.sys.status === 'succeeded') {
       published.push(...batch)
     } else {
-      logEmitter.emit('warning', `Bulk locale-scoped publish batch of ${batch.length} failed, falling back to whole-entity publish: ${JSON.stringify(completed.error)}`)
-      needsFallback.push(...batch)
+      const split = splitBulkActionFailure(batch, completed.error)
+      if (split) {
+        published.push(...split.succeeded)
+        needsFallback.push(...split.failed)
+        logEmitter.emit('warning', `Bulk locale-scoped publish batch: ${split.failed.length}/${batch.length} entities failed and will fall back to whole-entity publish: ${JSON.stringify(completed.error)}`)
+      } else {
+        logEmitter.emit('warning', `Bulk locale-scoped publish batch of ${batch.length} failed, falling back to whole-entity publish: ${JSON.stringify(completed.error)}`)
+        needsFallback.push(...batch)
+      }
     }
   } catch (err) {
     if (isLocalePublishingRejectedError(err)) {
@@ -184,8 +228,15 @@ export async function runBulkActionUnpublish (
       if (completed.sys.status === 'succeeded') {
         published.push(...batch)
       } else {
-        logEmitter.emit('warning', `Bulk unpublish batch of ${batch.length} failed, falling back to per-entity unpublish: ${JSON.stringify(completed.error)}`)
-        needsFallback.push(...batch)
+        const split = splitBulkActionFailure(batch, completed.error)
+        if (split) {
+          published.push(...split.succeeded)
+          needsFallback.push(...split.failed)
+          logEmitter.emit('warning', `Bulk unpublish batch: ${split.failed.length}/${batch.length} entities failed and will fall back to per-entity unpublish: ${JSON.stringify(completed.error)}`)
+        } else {
+          logEmitter.emit('warning', `Bulk unpublish batch of ${batch.length} failed, falling back to per-entity unpublish: ${JSON.stringify(completed.error)}`)
+          needsFallback.push(...batch)
+        }
       }
     } catch (err) {
       logEmitter.emit('warning', `Bulk unpublish batch of ${batch.length} errored, falling back to per-entity unpublish: ${err instanceof Error ? err.message : String(err)}`)
