@@ -29,12 +29,26 @@ function entry (id: string, version = 1) {
   }
 }
 
+function succeededItem (id: string) {
+  return { status: 'succeeded', entity: { sys: { type: 'Entry', id } } }
+}
+
+function failedItem () {
+  // Per the documented example, a failed item carries only an error *type* code
+  // (not the entry's own id) - there is no field here to identify which entry failed.
+  return { status: 'failed', error: { sys: { type: 'Error', id: 'InvalidEntry' }, message: 'Validation error' } }
+}
+
+function completedResponse (items: any[]) {
+  return { sys: { id: 'op-1', status: 'completed' }, result: { items } }
+}
+
 describe('bulkCreateEntries', () => {
   test('uploads a file and submits a create job for a single chunk', async () => {
     const client = makeClient()
     client.upload.create.mockResolvedValue({ sys: { type: 'Upload', id: 'upload-1' } })
     client.raw.post.mockResolvedValue({ sys: { id: 'op-1', status: 'created' } })
-    client.raw.get.mockResolvedValue({ sys: { id: 'op-1', status: 'completed' } })
+    client.raw.get.mockResolvedValue(completedResponse([succeededItem('1'), succeededItem('2')]))
 
     const entries = [entry('1'), entry('2')]
     const { succeeded, failed } = await bulkCreateEntries(entries, client, spaceId, environmentId)
@@ -56,7 +70,10 @@ describe('bulkCreateEntries', () => {
       postOrder.push('post')
       return { sys: { id: `op-${postOrder.length}`, status: 'created' } }
     })
-    client.raw.get.mockResolvedValue({ sys: { id: 'op-1', status: 'completed' } })
+    client.raw.get.mockImplementation(async () => {
+      const chunkSize = postOrder.length === 1 ? BULK_ENTRY_OPERATION_CHUNK_SIZE : 1
+      return completedResponse(Array.from({ length: chunkSize }, (_, i) => succeededItem(`${i}`)))
+    })
 
     const entries = Array.from({ length: BULK_ENTRY_OPERATION_CHUNK_SIZE + 1 }, (_, i) => entry(`${i}`))
     const { succeeded, failed } = await bulkCreateEntries(entries, client, spaceId, environmentId)
@@ -66,7 +83,36 @@ describe('bulkCreateEntries', () => {
     expect(client.raw.post).toHaveBeenCalledTimes(2)
   })
 
-  test('falls back a chunk whose job fails', async () => {
+  test('splits a chunk by per-item result, only falling back the entries that actually failed', async () => {
+    const client = makeClient()
+    client.upload.create.mockResolvedValue({ sys: { type: 'Upload', id: 'upload-1' } })
+    client.raw.post.mockResolvedValue({ sys: { id: 'op-1', status: 'created' } })
+    // The job as a whole is "completed" even though entry 2 failed - that's the
+    // documented behavior ("completed... even if some individual entries failed").
+    client.raw.get.mockResolvedValue(completedResponse([succeededItem('1'), failedItem(), succeededItem('3')]))
+
+    const entries = [entry('1'), entry('2'), entry('3')]
+    const { succeeded, failed } = await bulkCreateEntries(entries, client, spaceId, environmentId)
+
+    expect(succeeded).toEqual([entries[0], entries[2]])
+    expect(failed).toEqual([entries[1]])
+    expect(mockEmit.mock.calls.some((args) => args[0] === 'warning' && String(args[1]).includes('1/3'))).toBe(true)
+  })
+
+  test('falls back the whole chunk when result.items does not match the submitted batch (index correlation cannot be trusted)', async () => {
+    const client = makeClient()
+    client.upload.create.mockResolvedValue({ sys: { type: 'Upload', id: 'upload-1' } })
+    client.raw.post.mockResolvedValue({ sys: { id: 'op-1', status: 'created' } })
+    client.raw.get.mockResolvedValue(completedResponse([succeededItem('1')]))
+
+    const entries = [entry('1'), entry('2')]
+    const { succeeded, failed } = await bulkCreateEntries(entries, client, spaceId, environmentId)
+
+    expect(succeeded).toHaveLength(0)
+    expect(failed).toEqual(entries)
+  })
+
+  test('falls back a chunk whose job fails with no per-item results at all', async () => {
     const client = makeClient()
     client.upload.create.mockResolvedValue({ sys: { type: 'Upload', id: 'upload-1' } })
     client.raw.post.mockResolvedValue({ sys: { id: 'op-1', status: 'created' } })
@@ -97,7 +143,7 @@ describe('bulkUpdateEntries', () => {
     const client = makeClient()
     client.upload.create.mockResolvedValue({ sys: { type: 'Upload', id: 'upload-1' } })
     client.raw.post.mockResolvedValue({ sys: { id: 'op-1', status: 'created' } })
-    client.raw.get.mockResolvedValue({ sys: { id: 'op-1', status: 'completed' } })
+    client.raw.get.mockResolvedValue(completedResponse([succeededItem('1')]))
 
     const entries = [entry('1', 6)]
     const { succeeded, failed } = await bulkUpdateEntries(entries, client, spaceId, environmentId)
@@ -114,7 +160,20 @@ describe('bulkUpdateEntries', () => {
     expect(uploadedFile[0].sys.version).toBe(6)
   })
 
-  test('falls back a chunk whose job fails', async () => {
+  test('falls back only the entry whose item result failed, e.g. a version mismatch', async () => {
+    const client = makeClient()
+    client.upload.create.mockResolvedValue({ sys: { type: 'Upload', id: 'upload-1' } })
+    client.raw.post.mockResolvedValue({ sys: { id: 'op-1', status: 'created' } })
+    client.raw.get.mockResolvedValue(completedResponse([succeededItem('1'), failedItem()]))
+
+    const entries = [entry('1', 6), entry('2', 6)]
+    const { succeeded, failed } = await bulkUpdateEntries(entries, client, spaceId, environmentId)
+
+    expect(succeeded).toEqual([entries[0]])
+    expect(failed).toEqual([entries[1]])
+  })
+
+  test('falls back a chunk whose job fails with no per-item results at all', async () => {
     const client = makeClient()
     client.upload.create.mockResolvedValue({ sys: { type: 'Upload', id: 'upload-1' } })
     client.raw.post.mockResolvedValue({ sys: { id: 'op-1', status: 'created' } })

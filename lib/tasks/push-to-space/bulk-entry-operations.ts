@@ -31,14 +31,47 @@ async function waitForBulkEntryOperation (
 }
 
 /**
+ * Maps a completed job's `result.items` back onto the submitted batch by array index.
+ *
+ * The API's per-item result does not carry the entry's own `sys.id` on a failed item
+ * (only `error.sys.id`, which is an error *type* code like "InvalidEntry", not an
+ * entity identifier) - confirmed by reading the documented example response. Index
+ * correlation (`result.items[i]` <-> submitted entry `[i]`) is the only way to map a
+ * failure back to a specific entry, and it is NOT a guarantee the docs state anywhere -
+ * it is an assumption about file-based bulk API conventions, unverified against a real
+ * job. If the lengths don't match, something is badly wrong with that assumption, so
+ * this bails out to the caller's whole-chunk fallback rather than guess.
+ */
+function splitByItemResult (batch: any[], items: any[] | undefined): BulkEntryOperationResult | null {
+  if (!items || items.length !== batch.length) {
+    return null
+  }
+
+  const succeeded: any[] = []
+  const failed: any[] = []
+
+  items.forEach((item, index) => {
+    if (item.status === 'succeeded') {
+      succeeded.push(batch[index])
+    } else {
+      failed.push(batch[index])
+    }
+  })
+
+  return { succeeded, failed }
+}
+
+/**
  * Runs one bulk entries/{action} job per chunk, strictly sequentially - the Bulk Entry
  * Content Operations API only allows one job in flight per space at a time, so chunks
  * cannot be submitted concurrently the way Bulk Action batches are.
  *
- * A chunk whose job fails outright (or errors before/while polling) is returned
- * wholesale in `failed`, same reasoning as the Bulk Action batch fallback: the API does
- * not reliably report which individual items within a failed job succeeded, so the
- * caller falls the whole chunk back to the existing per-entity create/update path.
+ * Unlike the Bulk Action API (publish), this API reports a `status` of "succeeded" or
+ * "failed" per item in `result.items`, even when the job as a whole is "completed" -
+ * so a chunk is split by item result, not treated as all-or-nothing. A chunk whose job
+ * fails outright, errors before/while polling, or whose `result.items` can't be
+ * confidently mapped back onto the submitted batch (see `splitByItemResult`) falls back
+ * to the per-entity create/update path wholesale, same as before.
  */
 async function runBulkEntryOperation (
   action: 'create' | 'update',
@@ -63,10 +96,18 @@ async function runBulkEntryOperation (
 
       const completed = await waitForBulkEntryOperation(client, spaceId, environmentId, operation.sys.id)
 
-      if (completed.sys.status === 'completed') {
-        succeeded.push(...batch)
+      const perItem = completed.sys.status === 'completed' || completed.sys.status === 'failed'
+        ? splitByItemResult(batch, completed.result?.items)
+        : null
+
+      if (perItem) {
+        succeeded.push(...perItem.succeeded)
+        failed.push(...perItem.failed)
+        if (perItem.failed.length > 0) {
+          logEmitter.emit('warning', `Bulk entry ${action} job: ${perItem.failed.length}/${batch.length} entries failed and will fall back to per-entity ${action}`)
+        }
       } else {
-        logEmitter.emit('warning', `Bulk entry ${action} job for ${batch.length} entries failed, falling back to per-entity ${action}: ${JSON.stringify(completed.error)}`)
+        logEmitter.emit('warning', `Bulk entry ${action} job for ${batch.length} entries could not be read per-item, falling back to per-entity ${action}: ${JSON.stringify(completed.error) ?? 'result.items missing or mismatched'}`)
         failed.push(...batch)
       }
     } catch (err) {
