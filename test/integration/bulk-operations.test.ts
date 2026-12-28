@@ -1,6 +1,6 @@
 import { createClient } from 'contentful-management'
 
-import runContentfulImport from '../../dist/index'
+import runContentfulImport from '../../dist/index.mjs'
 import { buildExoContent, EXO_FIXTURE_IDS } from './utils/exo.utils'
 
 // --------------------------------------------------------------------------

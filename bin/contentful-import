@@ -1,18 +1,15 @@
 #!/usr/bin/env node
-const runContentfulImport = require('../dist/index')
-const usageParams = require('../dist/usageParams')
+import runContentfulImport from '../dist/index.mjs'
+import usageParams from '../dist/usageParams.mjs'
+
 console.log('We moved the CLI version of this tool into our Contentful CLI.\nThis allows our users to use and install only one single CLI tool to get the full Contentful experience.\nFor more info please visit https://github.com/contentful/contentful-cli/tree/master/docs/space/import')
 
-async function main () {
-  try {
-    await runContentfulImport(usageParams)
-    process.exit(0)
-  } catch (err) {
-    if (err.name !== 'ContentfulMultiError') {
-      console.error(err)
-    }
-    process.exit(1)
+try {
+  await runContentfulImport(usageParams)
+  process.exit(0)
+} catch (err) {
+  if (err.name !== 'ContentfulMultiError') {
+    console.error(err)
   }
+  process.exit(1)
 }
-
-main()

@@ -1,7 +1,7 @@
 import { getEntityName, logEmitter } from 'contentful-batch-libs'
 import { ContentfulEntityError } from '../../utils/errors'
 import { ResourcesUnion } from '../../types'
-import PQueue from 'p-queue'
+import type PQueue from 'p-queue'
 import { PlainClientAPI } from 'contentful-management'
 import {
   destinationScopedThePublish,

@@ -3,7 +3,7 @@ import { find, assign, get, omitBy, omit } from 'lodash-es'
 import { getEntityName, logEmitter } from 'contentful-batch-libs'
 import { ContentfulEntityError } from '../../utils/errors'
 import { TransformedSourceData, TransformedSourceDataUnion } from '../../types'
-import PQueue from 'p-queue'
+import type PQueue from 'p-queue'
 import { AssetProps, ContentTypeProps, EntryProps, LocaleProps, PlainClientAPI, WebhookProps } from 'contentful-management'
 import { bulkCreateEntries, bulkUpdateEntries } from './bulk-entry-operations'
 

@@ -16,7 +16,7 @@ import {
   UpsertDesignTokenProps,
   PlainClientAPI
 } from 'contentful-management'
-import PQueue from 'p-queue'
+import type PQueue from 'p-queue'
 
 import * as assets from './assets'
 import * as creation from './creation'

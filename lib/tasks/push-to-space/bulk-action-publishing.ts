@@ -1,4 +1,3 @@
-import PQueue from 'p-queue'
 import { PlainClientAPI } from 'contentful-management'
 import { logEmitter } from 'contentful-batch-libs'
 import {
@@ -6,6 +5,7 @@ import {
   isLocalePublishingRejectedError,
   markLocaleScopingUnavailable
 } from '../../utils/locale-publishing'
+import PQueue from '../../utils/p-queue'
 
 // Entry/Asset publish via the Bulk Action API (AIS-1463, AIS-1466). Content types are not
 // a supported Bulk Action entity type and stay on the per-entity path in publishing.ts.
