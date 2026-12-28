@@ -14,7 +14,7 @@ jest.mock('../../../../lib/tasks/push-to-space/creation', () => ({
     entities.map(({ original }) => ({ sys: { ...original.sys } }))
   )),
   createLocales: jest.fn(() => Promise.resolve([])),
-  waitForContentTypesActive: jest.fn(() => Promise.resolve())
+  waitForContentTypeActivationPropagation: jest.fn(() => Promise.resolve())
 }))
 jest.mock('../../../../lib/tasks/push-to-space/publishing', () => ({
   publishEntities: jest.fn(() => Promise.resolve([])),

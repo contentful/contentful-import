@@ -18,29 +18,20 @@ type CreateEntitiesParams = {
 // A just-published content type can lag behind the entry-creation path it
 // gates, so a brand-new entry can get rejected as referencing a content type
 // that "could not be found or was not activated" even though the publish
-// response already came back successfully - the content type's own record
-// is active, but whatever separate path validates entries against it hasn't
-// caught up yet. Polling the content type itself confirms our own publish
-// landed, which is a real (if partial) check before committing to the much
-// more expensive entry-creation retries in createEntry below.
-const CONTENT_TYPE_POLL_ATTEMPTS = 10
-const CONTENT_TYPE_POLL_INTERVAL_MS = 500
+// response already came back successfully. This is not a lag in the content
+// type's own record - client.contentType.get() reflects the publish
+// instantly, which is why polling it (an earlier version of this function)
+// never actually waited for anything. Per Contentful's internal
+// architecture, entry-create validation reads content-type metadata from a
+// separate, asynchronously-updated projection (schema registry SDL and/or a
+// content-type data-version bump applied in a follow-up call after publish
+// returns) that has no client-observable readiness signal. So there is
+// nothing to poll - only a bounded unconditional wait, sized to the "a few
+// seconds" propagation window Contentful's own docs describe. See AIS-1476.
+const CONTENT_TYPE_ACTIVATION_PROPAGATION_DELAY_MS = 3000
 
-export async function waitForContentTypesActive (client: PlainClientAPI, spaceId: string, environmentId: string, contentTypes: ContentTypeProps[]): Promise<void> {
-  await Promise.all(contentTypes.map(async (contentType) => {
-    const contentTypeId = contentType.sys.id
-    for (let attempt = 1; attempt <= CONTENT_TYPE_POLL_ATTEMPTS; attempt++) {
-      try {
-        const fetched = await client.contentType.get({ spaceId, environmentId, contentTypeId })
-        if (fetched.sys.publishedVersion) {
-          return
-        }
-      } catch {
-        // Treat a failed poll like a not-yet-active content type and keep retrying.
-      }
-      await new Promise((resolve) => setTimeout(resolve, CONTENT_TYPE_POLL_INTERVAL_MS))
-    }
-  }))
+export async function waitForContentTypeActivationPropagation (): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, CONTENT_TYPE_ACTIVATION_PROPAGATION_DELAY_MS))
 }
 
 export type PushToSpaceContext = {

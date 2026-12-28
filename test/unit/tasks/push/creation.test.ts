@@ -1,5 +1,5 @@
 import PQueue from 'p-queue'
-import { createEntities, createLocales, createEntries, waitForContentTypesActive } from '../../../../lib/tasks/push-to-space/creation'
+import { createEntities, createLocales, createEntries, waitForContentTypeActivationPropagation } from '../../../../lib/tasks/push-to-space/creation'
 
 import { logEmitter } from 'contentful-batch-libs'
 import { ContentfulValidationError } from '../../../../lib/utils/errors'
@@ -288,52 +288,20 @@ test('Create entries gives up after exhausting content-type-activation retries, 
   expect(logLevels).toContain('error')
 }, 10000)
 
-test('waitForContentTypesActive resolves immediately once the content type reports a published version', async () => {
-  const client = makeClient({
-    contentType: {
-      get: jest.fn().mockResolvedValue({ sys: { type: 'ContentType', publishedVersion: 1 } })
-    }
-  })
+test('waitForContentTypeActivationPropagation waits out the fixed propagation delay', async () => {
+  jest.useFakeTimers()
 
-  await waitForContentTypesActive(client, spaceId, environmentId, [{ sys: { id: 'ctid' } }] as any)
+  const resolved = jest.fn()
+  waitForContentTypeActivationPropagation().then(resolved)
 
-  expect(client.contentType.get.mock.calls).toHaveLength(1)
-})
+  await Promise.resolve()
+  expect(resolved).not.toHaveBeenCalled()
 
-test('waitForContentTypesActive polls until the content type reports a published version', async () => {
-  jest.useFakeTimers({ advanceTimers: true })
-
-  const client = makeClient({
-    contentType: {
-      get: jest.fn()
-        .mockResolvedValueOnce({ sys: { type: 'ContentType' } })
-        .mockResolvedValueOnce({ sys: { type: 'ContentType' } })
-        .mockResolvedValueOnce({ sys: { type: 'ContentType', publishedVersion: 1 } })
-    }
-  })
-
-  await waitForContentTypesActive(client, spaceId, environmentId, [{ sys: { id: 'ctid' } }] as any)
+  await jest.advanceTimersByTimeAsync(3000)
+  expect(resolved).toHaveBeenCalled()
 
   jest.useRealTimers()
-
-  expect(client.contentType.get.mock.calls).toHaveLength(3)
 })
-
-test('waitForContentTypesActive gives up after exhausting its poll attempts without throwing', async () => {
-  jest.useFakeTimers({ advanceTimers: true })
-
-  const client = makeClient({
-    contentType: {
-      get: jest.fn().mockResolvedValue({ sys: { type: 'ContentType' } })
-    }
-  })
-
-  await waitForContentTypesActive(client, spaceId, environmentId, [{ sys: { id: 'ctid' } }] as any)
-
-  jest.useRealTimers()
-
-  expect(client.contentType.get.mock.calls).toHaveLength(10)
-}, 10000)
 
 test('Create entries and handle regular errors', () => {
   const creationError = new Error('Some creation error')
