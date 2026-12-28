@@ -276,6 +276,11 @@ export default function pushToSpace({
           requestQueue
         })
         ctx.data.contentTypes = publishedContentTypes
+
+        // A just-published content type can lag behind the path that validates
+        // entries against it. Confirm each one is active before entry creation
+        // starts, rather than finding out from a wave of entry-creation failures.
+        await creation.waitForContentTypesActive(client, spaceId, environmentId, publishedContentTypes)
       }),
       skip: () => skipContentModel
     },
