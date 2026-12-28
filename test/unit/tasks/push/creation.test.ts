@@ -253,6 +253,41 @@ test('Create entries retries once on a content-type-activation race, then succee
     })
 }, 10000)
 
+test('Create entries gives up after exhausting content-type-activation retries, with exponential backoff', async () => {
+  jest.useFakeTimers({ advanceTimers: true })
+
+  const activationRaceError = new Error('BadRequest: Status: 400 - Message: The content type you sent could not be found or was not activated.')
+
+  const client = makeClient({
+    entry: {
+      create: jest.fn().mockRejectedValue(activationRaceError)
+    }
+  })
+
+  const entries = [{
+    original: { sys: { contentType: { sys: { id: 'ctid' } } } },
+    transformed: { sys: {}, fields: {} }
+  }]
+
+  const resultPromise = createEntries({
+    context: { client, spaceId, environmentId, type: 'Entry' },
+    entities: entries,
+    destinationEntitiesById: new Map(),
+    skipUpdates: false,
+    requestQueue
+  })
+
+  await jest.advanceTimersByTimeAsync(1000 + 2000 + 4000 + 8000)
+  const result = await resultPromise
+
+  jest.useRealTimers()
+
+  expect(client.entry.create.mock.calls).toHaveLength(5)
+  expect(result).toHaveLength(0)
+  const logLevels = mockEmit.mock.calls.map((args) => args[0])
+  expect(logLevels).toContain('error')
+}, 10000)
+
 test('Create entries and handle regular errors', () => {
   const creationError = new Error('Some creation error')
   const client = makeClient({
