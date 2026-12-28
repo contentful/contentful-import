@@ -123,6 +123,27 @@ describe('runBulkActionPublish', () => {
     expect(mockEmit.mock.calls.some((args) => args[0] === 'warning')).toBe(true)
   })
 
+  test('never submits more than 5 batches concurrently - Contentful allows at most 5 active Bulk Actions per space', async () => {
+    const client = makeClient()
+    let inFlight = 0
+    let peakInFlight = 0
+
+    client.bulkAction.publish.mockImplementation(async () => {
+      inFlight++
+      peakInFlight = Math.max(peakInFlight, inFlight)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      inFlight--
+      return { sys: { id: 'action-1', status: 'created' } }
+    })
+    client.bulkAction.get.mockResolvedValue({ sys: { id: 'action-1', status: 'succeeded' } })
+
+    const entities = Array.from({ length: BULK_ACTION_BATCH_SIZE * 8 }, (_, i) => entity('Entry', `${i}`))
+    await runBulkActionPublish(entities, client, spaceId, environmentId)
+
+    expect(client.bulkAction.publish).toHaveBeenCalledTimes(8)
+    expect(peakInFlight).toBeLessThanOrEqual(5)
+  })
+
   test('falls back a batch whose submission rejects', async () => {
     const client = makeClient()
     client.bulkAction.publish.mockRejectedValue(new Error('503 Service Unavailable'))

@@ -1,3 +1,4 @@
+import PQueue from 'p-queue'
 import { PlainClientAPI } from 'contentful-management'
 import { logEmitter } from 'contentful-batch-libs'
 import {
@@ -9,7 +10,7 @@ import {
 // Entry/Asset publish via the Bulk Action API (AIS-1463, AIS-1466). Content types are not
 // a supported Bulk Action entity type and stay on the per-entity path in publishing.ts.
 export const BULK_ACTION_BATCH_SIZE = 200
-export const BULK_ACTION_CONCURRENCY = 5
+const BULK_ACTION_CONCURRENCY = 5
 const POLL_INTERVAL_MS = 1500
 const POLL_MAX_ATTEMPTS = 120
 
@@ -19,6 +20,19 @@ export function chunk<T> (items: T[], size: number): T[][] {
     batches.push(items.slice(i, i + size))
   }
   return batches
+}
+
+/**
+ * Runs one task per batch, capped at BULK_ACTION_CONCURRENCY concurrent submissions.
+ * Contentful allows at most 5 active Bulk Actions per space at once - submitting every
+ * batch via a bare `Promise.all` (no cap) blows past that and triggers a `429 "Too many
+ * pending requests"` storm, which the SDK's own 429 retry can't recover from when 20+
+ * requests are all retrying in lockstep for the same 5 slots. This fixes that by never
+ * having more than BULK_ACTION_CONCURRENCY batches in flight.
+ */
+async function runBatchesWithConcurrency<T> (batches: T[][], task: (batch: T[]) => Promise<void>): Promise<void> {
+  const queue = new PQueue({ concurrency: BULK_ACTION_CONCURRENCY })
+  await Promise.all(batches.map((batch) => queue.add(() => task(batch))))
 }
 
 export async function waitForBulkAction (
@@ -87,7 +101,7 @@ export async function runBulkActionPublish (
   const published: any[] = []
   const needsFallback: any[] = []
 
-  await Promise.all(chunk(entities, BULK_ACTION_BATCH_SIZE).map((batch) => runPublishBatch(batch, client, spaceId, environmentId, published, needsFallback)))
+  await runBatchesWithConcurrency(chunk(entities, BULK_ACTION_BATCH_SIZE), (batch) => runPublishBatch(batch, client, spaceId, environmentId, published, needsFallback))
 
   return { published, needsFallback }
 }
@@ -147,7 +161,7 @@ export async function runBulkActionPublishV2 (
   const published: any[] = []
   const needsFallback: any[] = []
 
-  await Promise.all(chunk(entities, BULK_ACTION_BATCH_SIZE).map((batch) => runPublishV2Batch(batch, localesByEntityId, client, spaceId, environmentId, published, needsFallback)))
+  await runBatchesWithConcurrency(chunk(entities, BULK_ACTION_BATCH_SIZE), (batch) => runPublishV2Batch(batch, localesByEntityId, client, spaceId, environmentId, published, needsFallback))
 
   return { published, needsFallback }
 }
@@ -211,7 +225,7 @@ export async function runBulkActionUnpublish (
   const published: any[] = []
   const needsFallback: any[] = []
 
-  await Promise.all(chunk(entities, BULK_ACTION_BATCH_SIZE).map(async (batch) => {
+  await runBatchesWithConcurrency(chunk(entities, BULK_ACTION_BATCH_SIZE), async (batch) => {
     const payload = {
       entities: {
         sys: { type: 'Array' as const },
@@ -242,7 +256,7 @@ export async function runBulkActionUnpublish (
       logEmitter.emit('warning', `Bulk unpublish batch of ${batch.length} errored, falling back to per-entity unpublish: ${err instanceof Error ? err.message : String(err)}`)
       needsFallback.push(...batch)
     }
-  }))
+  })
 
   return { published, needsFallback }
 }
