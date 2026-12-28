@@ -6,7 +6,7 @@
   "main": "dist/index.mjs",
   "typings": "dist/index.d.mts",
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "exports": {
     "types": "./dist/index.d.mts",
