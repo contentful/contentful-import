@@ -27,7 +27,7 @@
     "test:unit": "jest --testPathPattern=test/unit --runInBand --coverage",
     "test:unit:debug": "node --inspect-brk ./node_modules/.bin/jest --runInBand --watch --testPathPattern=test/unit",
     "test:unit:watch": "npm run test:unit -- --watch",
-    "test:integration": "NODE_OPTIONS=--experimental-vm-modules jest --testPathPattern=test/integration",
+    "test:integration": "NODE_OPTIONS=--experimental-vm-modules jest --testPathPattern=test/integration --runInBand",
     "test:integration:debug": "NODE_OPTIONS=--experimental-vm-modules node --inspect-brk ./node_modules/.bin/jest --runInBand --watch --testPathPattern=test/integration",
     "test:integration:watch": "npm run test:integration -- --watch",
     "semantic-release": "semantic-release",
