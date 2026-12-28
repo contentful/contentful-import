@@ -72,7 +72,8 @@ describe('bulkCreateEntries', () => {
     })
     client.raw.get.mockImplementation(async () => {
       const chunkSize = postOrder.length === 1 ? BULK_ENTRY_OPERATION_CHUNK_SIZE : 1
-      return completedResponse(Array.from({ length: chunkSize }, (_, i) => succeededItem(`${i}`)))
+      const idOffset = postOrder.length === 1 ? 0 : BULK_ENTRY_OPERATION_CHUNK_SIZE
+      return completedResponse(Array.from({ length: chunkSize }, (_, i) => succeededItem(`${idOffset + i}`)))
     })
 
     const entries = Array.from({ length: BULK_ENTRY_OPERATION_CHUNK_SIZE + 1 }, (_, i) => entry(`${i}`))
@@ -99,17 +100,20 @@ describe('bulkCreateEntries', () => {
     expect(mockEmit.mock.calls.some((args) => args[0] === 'warning' && String(args[1]).includes('1/3'))).toBe(true)
   })
 
-  test('falls back the whole chunk when result.items does not match the submitted batch (index correlation cannot be trusted)', async () => {
+  test('falls back only the entries missing from result.items, without relying on response order or length', async () => {
     const client = makeClient()
     client.upload.create.mockResolvedValue({ sys: { type: 'Upload', id: 'upload-1' } })
     client.raw.post.mockResolvedValue({ sys: { id: 'op-1', status: 'created' } })
+    // Fewer items than submitted, and in a different order than submission - matching
+    // is by sys.id, not by position or array length, so this should still correctly
+    // identify entry '1' as succeeded and entry '2' as needing fallback.
     client.raw.get.mockResolvedValue(completedResponse([succeededItem('1')]))
 
     const entries = [entry('1'), entry('2')]
     const { succeeded, failed } = await bulkCreateEntries(entries, client, spaceId, environmentId)
 
-    expect(succeeded).toHaveLength(0)
-    expect(failed).toEqual(entries)
+    expect(succeeded).toEqual([entries[0]])
+    expect(failed).toEqual([entries[1]])
   })
 
   test('falls back a chunk whose job fails with no per-item results at all', async () => {
@@ -124,6 +128,22 @@ describe('bulkCreateEntries', () => {
     expect(succeeded).toHaveLength(0)
     expect(failed).toEqual(entries)
     expect(mockEmit.mock.calls.some((args) => args[0] === 'warning')).toBe(true)
+  })
+
+  test('matches succeeded items by sys.id, not by array position - correct even if result.items comes back in a different order than submitted', async () => {
+    const client = makeClient()
+    client.upload.create.mockResolvedValue({ sys: { type: 'Upload', id: 'upload-1' } })
+    client.raw.post.mockResolvedValue({ sys: { id: 'op-1', status: 'created' } })
+    // Submitted order is 1, 2, 3 - result.items comes back as 3, failed, 1 (reversed and
+    // with the failure moved up front). Pure position-based matching would misattribute
+    // every entry; id-based matching gets all three right regardless.
+    client.raw.get.mockResolvedValue(completedResponse([succeededItem('3'), failedItem(), succeededItem('1')]))
+
+    const entries = [entry('1'), entry('2'), entry('3')]
+    const { succeeded, failed } = await bulkCreateEntries(entries, client, spaceId, environmentId)
+
+    expect(succeeded).toEqual([entries[0], entries[2]])
+    expect(failed).toEqual([entries[1]])
   })
 
   test('falls back a chunk whose submission errors', async () => {

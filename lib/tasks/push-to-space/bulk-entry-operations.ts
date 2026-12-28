@@ -31,32 +31,34 @@ async function waitForBulkEntryOperation (
 }
 
 /**
- * Maps a completed job's `result.items` back onto the submitted batch by array index.
- *
- * The API's per-item result does not carry the entry's own `sys.id` on a failed item
- * (only `error.sys.id`, which is an error *type* code like "InvalidEntry", not an
- * entity identifier) - confirmed by reading the documented example response. Index
- * correlation (`result.items[i]` <-> submitted entry `[i]`) is the only way to map a
- * failure back to a specific entry, and it is NOT a guarantee the docs state anywhere -
- * it is an assumption about file-based bulk API conventions, unverified against a real
- * job. If the lengths don't match, something is badly wrong with that assumption, so
- * this bails out to the caller's whole-chunk fallback rather than guess.
+ * Splits a completed job's submitted batch into succeeded/failed by `sys.id`, not by
+ * array position - `result.items` order is not documented as matching submission order,
+ * and a failed item's result doesn't carry the entry's own `sys.id` anyway (only
+ * `error.sys.id`, which is an error *type* code like "InvalidEntry", not an entity
+ * identifier). A succeeded item's result does reliably carry `entity.sys.id` per the
+ * documented example response, and every entry this importer submits already has a
+ * known target `sys.id` - so an entry counts as succeeded only if its id appears in a
+ * succeeded result, and everything else (failed, dropped, or malformed) falls back to
+ * per-entity retry. This needs no assumption about response ordering or length at all.
  */
 function splitByItemResult (batch: any[], items: any[] | undefined): BulkEntryOperationResult | null {
-  if (!items || items.length !== batch.length) {
+  if (!items) {
     return null
   }
+
+  const succeededIds = new Set(
+    items
+      .filter((item) => item.status === 'succeeded')
+      .map((item) => item.entity?.sys?.id)
+      .filter((id) => id !== undefined)
+  )
 
   const succeeded: any[] = []
   const failed: any[] = []
 
-  items.forEach((item, index) => {
-    if (item.status === 'succeeded') {
-      succeeded.push(batch[index])
-    } else {
-      failed.push(batch[index])
-    }
-  })
+  for (const entry of batch) {
+    (succeededIds.has(entry.sys.id) ? succeeded : failed).push(entry)
+  }
 
   return { succeeded, failed }
 }
