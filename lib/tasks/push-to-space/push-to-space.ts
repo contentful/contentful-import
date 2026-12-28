@@ -273,9 +273,12 @@ export default function pushToSpace({
         ctx.data.contentTypes = publishedContentTypes
 
         // A just-published content type can lag behind the path that validates
-        // entries against it. Confirm each one is active before entry creation
-        // starts, rather than finding out from a wave of entry-creation failures.
-        await creation.waitForContentTypesActive(client, spaceId, environmentId, publishedContentTypes)
+        // entries against it, via a projection with no client-observable
+        // readiness signal to poll. See AIS-1476 / creation.ts for why this is
+        // an unconditional wait rather than a poll.
+        if (publishedContentTypes.length > 0) {
+          await creation.waitForContentTypeActivationPropagation()
+        }
       }),
       skip: () => skipContentModel
     },
