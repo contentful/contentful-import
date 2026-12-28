@@ -182,9 +182,12 @@ async function createFallbackEntries(failedTransformedEntries: any[], entryByTra
 // A just-published content type can lag behind the entry-creation path it
 // gates, so a brand-new entry occasionally gets rejected as referencing a
 // content type that "could not be found or was not activated" even though
-// the publish already succeeded. Retrying briefly rides out that window.
-const CONTENT_TYPE_ACTIVATION_RETRY_ATTEMPTS = 3
-const CONTENT_TYPE_ACTIVATION_RETRY_DELAY_MS = 1000
+// the publish already succeeded. Retrying rides out that window. A flat 3
+// attempts/1s apart (~2s worst case) wasn't enough margin on a brand-new
+// space (observed failing in CI); exponential backoff gives ~15s of margin
+// worst case while still succeeding on the first attempt in the common case.
+const CONTENT_TYPE_ACTIVATION_RETRY_ATTEMPTS = 5
+const CONTENT_TYPE_ACTIVATION_RETRY_BASE_DELAY_MS = 1000
 
 function isContentTypeActivationRaceError (err: any): boolean {
   return typeof err?.message === 'string' && err.message.includes('could not be found or was not activated')
@@ -198,7 +201,8 @@ async function withContentTypeActivationRetry<T> (fn: () => Promise<T>): Promise
       if (attempt === CONTENT_TYPE_ACTIVATION_RETRY_ATTEMPTS || !isContentTypeActivationRaceError(err)) {
         throw err
       }
-      await new Promise((resolve) => setTimeout(resolve, CONTENT_TYPE_ACTIVATION_RETRY_DELAY_MS))
+      const delay = CONTENT_TYPE_ACTIVATION_RETRY_BASE_DELAY_MS * 2 ** (attempt - 1)
+      await new Promise((resolve) => setTimeout(resolve, delay))
     }
   }
   /* istanbul ignore next -- unreachable: loop always returns or throws */
