@@ -222,6 +222,37 @@ test('Create entries and remove unknown fields', () => {
     })
 })
 
+test('Create entries retries once on a content-type-activation race, then succeeds', () => {
+  const activationRaceError = new Error('BadRequest: Status: 400 - Message: The content type you sent could not be found or was not activated.')
+
+  const client = makeClient({
+    entry: {
+      create: jest.fn()
+        .mockRejectedValueOnce(activationRaceError)
+        .mockResolvedValueOnce({ sys: { type: 'Entry', id: '789' }, fields: {} }),
+    },
+  })
+
+  const entries = [{
+    original: { sys: { contentType: { sys: { id: 'ctid' } } } },
+    transformed: { sys: {}, fields: {} }
+  }]
+
+  return createEntries({
+    context: { client, spaceId, environmentId, type: 'Entry' },
+    entities: entries,
+    destinationEntitiesById: new Map(),
+    skipUpdates: false,
+    requestQueue
+  })
+    .then((result) => {
+      expect(client.entry.create.mock.calls).toHaveLength(2)
+      expect(result).toHaveLength(1)
+      const logLevels = mockEmit.mock.calls.map((args) => args[0])
+      expect(logLevels.indexOf('error') !== -1).toBeFalsy()
+    })
+}, 10000)
+
 test('Create entries and handle regular errors', () => {
   const creationError = new Error('Some creation error')
   const client = makeClient({

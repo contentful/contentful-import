@@ -179,6 +179,32 @@ async function createFallbackEntries(failedTransformedEntries: any[], entryByTra
   }))
 }
 
+// A just-published content type can lag behind the entry-creation path it
+// gates, so a brand-new entry occasionally gets rejected as referencing a
+// content type that "could not be found or was not activated" even though
+// the publish already succeeded. Retrying briefly rides out that window.
+const CONTENT_TYPE_ACTIVATION_RETRY_ATTEMPTS = 3
+const CONTENT_TYPE_ACTIVATION_RETRY_DELAY_MS = 1000
+
+function isContentTypeActivationRaceError (err: any): boolean {
+  return typeof err?.message === 'string' && err.message.includes('could not be found or was not activated')
+}
+
+async function withContentTypeActivationRetry<T> (fn: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; attempt <= CONTENT_TYPE_ACTIVATION_RETRY_ATTEMPTS; attempt++) {
+    try {
+      return await fn()
+    } catch (err) {
+      if (attempt === CONTENT_TYPE_ACTIVATION_RETRY_ATTEMPTS || !isContentTypeActivationRaceError(err)) {
+        throw err
+      }
+      await new Promise((resolve) => setTimeout(resolve, CONTENT_TYPE_ACTIVATION_RETRY_DELAY_MS))
+    }
+  }
+  /* istanbul ignore next -- unreachable: loop always returns or throws */
+  throw new Error('unreachable')
+}
+
 async function createEntry({ entry, context, destinationEntitiesById, skipUpdates, requestQueue }) {
   const contentTypeId = entry.original.sys.contentType.sys.id
   const destinationEntry = getDestinationEntityForSourceEntity(
@@ -193,7 +219,7 @@ async function createEntry({ entry, context, destinationEntitiesById, skipUpdate
     const createdOrUpdatedEntry = await requestQueue.add(() => {
       return destinationEntry
         ? updateDestinationWithSourceData(context, destinationEntry, entry.transformed)
-        : createEntryInDestination(context, contentTypeId, entry.transformed)
+        : withContentTypeActivationRetry(() => createEntryInDestination(context, contentTypeId, entry.transformed))
     })
 
     creationSuccessNotifier(operation, createdOrUpdatedEntry)
