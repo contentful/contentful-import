@@ -1,6 +1,6 @@
 import { createClient } from 'contentful-management'
 
-import runContentfulImport from '../../dist/index.mjs'
+import runContentfulImport from './utils/dist-import'
 import {
   buildExoFolderContent,
   buildSameSpaceExoFolderContent,

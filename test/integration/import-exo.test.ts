@@ -1,6 +1,6 @@
 import { createClient, type PlainClientAPI } from 'contentful-management'
 
-import runContentfulImport from '../../dist/index.mjs'
+import runContentfulImport from './utils/dist-import'
 import { buildExoContent, buildNestedDataAssemblyContent, buildUnpublishedComponentContent, EXO_FIXTURE_IDS } from './utils/exo.utils'
 
 const managementToken = process.env.MANAGEMENT_TOKEN as string
