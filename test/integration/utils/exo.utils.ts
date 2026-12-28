@@ -10,7 +10,7 @@ const entityPaths: Record<string, string> = {
   'Contentful:ExperienceTemplate': 'experienceTemplates'
 }
 
-export function makeResourceLink (linkType: keyof typeof entityPaths, id: string) {
+function makeResourceLink (linkType: keyof typeof entityPaths, id: string) {
   return {
     sys: {
       type: 'ResourceLink' as const,
@@ -203,7 +203,7 @@ export function buildNestedDataAssemblyContent (published: boolean) {
   }
 }
 
-export function makeFolderConceptLink (conceptId: string) {
+function makeFolderConceptLink (conceptId: string) {
   return { sys: { type: 'Link' as const, linkType: 'TaxonomyConcept' as const, id: conceptId } }
 }
 

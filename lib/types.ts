@@ -1,7 +1,4 @@
-import type { AssetProps, ContentTypeProps, EditorInterfaceProps, EntryProps, Link, LocaleProps, ReleasePayloadV2, ReleaseProps, TagProps, WebhookProps } from 'contentful-management'
-import type { ComponentProps, DataAssemblyProps, DesignTokenProps, ExperienceProps, ExperienceFragmentProps, ExperienceTemplateProps } from 'contentful-management'
-
-export type { ComponentProps, DataAssemblyProps, DesignTokenProps, ExperienceProps, ExperienceFragmentProps, ExperienceTemplateProps }
+import type { AssetProps, ComponentProps, ContentTypeProps, DataAssemblyProps, DesignTokenProps, EditorInterfaceProps, EntryProps, ExperienceFragmentProps, ExperienceProps, ExperienceTemplateProps, Link, LocaleProps, ReleasePayloadV2, ReleaseProps, TagProps, WebhookProps } from 'contentful-management'
 
 // contentful-import only supports Release.v2 ("Releases") - a Release.v1 ("Launch") release
 // is skipped and logged as an error at import time rather than sent to the API (see the
@@ -15,7 +12,7 @@ export type { ComponentProps, DataAssemblyProps, DesignTokenProps, ExperiencePro
 // so it's simply wrong for v2 (verified against the installed contentful-management@12.17.0).
 // Since we only handle v2 here, ReleaseV2Props/ReleaseV2Entities can be used directly instead of
 // trusting ReleaseProps.
-export type ReleaseV2Entities = ReleasePayloadV2['entities']
+type ReleaseV2Entities = ReleasePayloadV2['entities']
 export type ReleaseV2Props = Omit<ReleaseProps, 'entities'> & { entities: ReleaseV2Entities }
 
 export type Resources = {

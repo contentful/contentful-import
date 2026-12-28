@@ -117,11 +117,6 @@ type PushToSpaceParams = {
  * - assetsDirectory: path to exported asset files to be uploaded instead of pointing to an existing URL
  */
 
-export type PushToSpaceContext = {
-  type: string,
-  target: any,
-}
-
 export default function pushToSpace({
   sourceData,
   destinationData = {},
