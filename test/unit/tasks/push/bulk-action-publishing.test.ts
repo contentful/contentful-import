@@ -198,7 +198,7 @@ describe('runBulkActionPublishV2', () => {
   test('publishes a batch scoped to the given locales', async () => {
     const client = makeClient()
     client.bulkAction.publishV2.mockResolvedValue({ sys: { id: 'action-1', status: 'created' } })
-    client.bulkAction.get.mockResolvedValue({ sys: { id: 'action-1', status: 'succeeded' } })
+    client.bulkAction.getV2.mockResolvedValue({ sys: { id: 'action-1', status: 'succeeded' } })
 
     const entities = [entity('Entry', '1')]
     const localesByEntityId = new Map([['1', ['en-US']]])
@@ -208,6 +208,10 @@ describe('runBulkActionPublishV2', () => {
     expect(needsFallback).toHaveLength(0)
     const [, payload] = client.bulkAction.publishV2.mock.calls[0]
     expect(payload.entities[0].add.fields['*']).toEqual(['en-US'])
+    // A V2 action can only be polled via getV2 - polling it with the v1 get (as this
+    // once did) gets a 422 "Use new API to retrieve BulkAction.v2." from the real API.
+    expect(client.bulkAction.getV2).toHaveBeenCalledWith(expect.objectContaining({ bulkActionId: 'action-1' }))
+    expect(client.bulkAction.get).not.toHaveBeenCalled()
   })
 
   test('marks locale scoping unavailable and falls back when the destination rejects it', async () => {

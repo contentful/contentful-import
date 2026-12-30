@@ -35,16 +35,27 @@ async function runBatchesWithConcurrency<T> (batches: T[][], task: (batch: T[]) 
   await Promise.all(batches.map((batch) => queue.add(() => task(batch))))
 }
 
+// A V2 action (submitted via client.bulkAction.publishV2, which POSTs to
+// /bulk_actions) can only be polled back via client.bulkAction.getV2 (GET
+// /bulk_actions/:id) - the v1 getter (GET /bulk_actions/actions/:id) that whole-entity
+// publish/unpublish use rejects a V2 action id with a 422 "Use new API to retrieve
+// BulkAction.v2." Polling a V2 action with the v1 getter looks exactly like the job
+// erroring - every poll attempt throws - so every V2 batch always fell back to
+// per-entity publish, which then hit VersionMismatch because the V2 publish had in
+// fact already gone through server-side (confirmed against a live space: AIS-1462
+// benchmark run against a live space, lost 250/250 locale-scoped entries this way).
 export async function waitForBulkAction (
   client: PlainClientAPI,
   spaceId: string,
   environmentId: string,
   bulkActionId: string,
   pollIntervalMs = POLL_INTERVAL_MS,
-  maxAttempts = POLL_MAX_ATTEMPTS
+  maxAttempts = POLL_MAX_ATTEMPTS,
+  apiVersion: 'v1' | 'v2' = 'v1'
 ): Promise<any> {
+  const getAction = apiVersion === 'v2' ? client.bulkAction.getV2 : client.bulkAction.get
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const action: any = await client.bulkAction.get({ spaceId, environmentId, bulkActionId } as any)
+    const action: any = await getAction({ spaceId, environmentId, bulkActionId } as any)
     if (action.sys.status === 'succeeded' || action.sys.status === 'failed') {
       return action
     }
@@ -184,7 +195,7 @@ async function runPublishV2Batch (batch: any[], localesByEntityId: Map<string, s
 
   try {
     const action = await client.bulkAction.publishV2({ spaceId, environmentId } as any, payload as any)
-    const completed = await waitForBulkAction(client, spaceId, environmentId, action.sys.id)
+    const completed = await waitForBulkAction(client, spaceId, environmentId, action.sys.id, POLL_INTERVAL_MS, POLL_MAX_ATTEMPTS, 'v2')
 
     if (completed.sys.status === 'succeeded') {
       published.push(...batch)
