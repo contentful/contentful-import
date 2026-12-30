@@ -1,3 +1,4 @@
+import PQueue from 'p-queue'
 import {
   bulkCreateEntries,
   bulkUpdateEntries,
@@ -17,6 +18,12 @@ const mockEmit = jest.mocked(logEmitter.emit)
 
 const spaceId = 'test-space'
 const environmentId = 'master'
+
+let requestQueue: PQueue
+
+beforeEach(() => {
+  requestQueue = new PQueue({ interval: 1000, intervalCap: 1000 })
+})
 
 afterEach(() => {
   mockEmit.mockClear()
@@ -51,7 +58,7 @@ describe('bulkCreateEntries', () => {
     client.raw.get.mockResolvedValue(completedResponse([succeededItem('1'), succeededItem('2')]))
 
     const entries = [entry('1'), entry('2')]
-    const { succeeded, failed } = await bulkCreateEntries(entries, client, spaceId, environmentId)
+    const { succeeded, failed } = await bulkCreateEntries(entries, client, spaceId, environmentId, requestQueue)
 
     expect(succeeded).toEqual(entries)
     expect(failed).toHaveLength(0)
@@ -60,6 +67,23 @@ describe('bulkCreateEntries', () => {
       `/spaces/${spaceId}/environments/${environmentId}/bulk_operations/entries/create`,
       { upload: { sys: { type: 'Upload', id: 'upload-1' } } }
     )
+  })
+
+  // AIS-1462 follow-up: the upload, submit, and poll calls weren't going through the
+  // app's shared, rate-limited requestQueue at all, so bulk entry create/update
+  // traffic silently ignored --rate-limit.
+  test('paces the upload, submit, and poll calls through the shared requestQueue', async () => {
+    const client = makeClient()
+    client.upload.create.mockResolvedValue({ sys: { type: 'Upload', id: 'upload-1' } })
+    client.raw.post.mockResolvedValue({ sys: { id: 'op-1', status: 'created' } })
+    client.raw.get.mockResolvedValue(completedResponse([succeededItem('1')]))
+
+    const addSpy = jest.spyOn(requestQueue, 'add')
+
+    await bulkCreateEntries([entry('1')], client, spaceId, environmentId, requestQueue)
+
+    // One call for the upload, one for the submit, one for the single poll.
+    expect(addSpy).toHaveBeenCalledTimes(3)
   })
 
   test('runs chunks sequentially, one job in flight at a time', async () => {
@@ -77,7 +101,7 @@ describe('bulkCreateEntries', () => {
     })
 
     const entries = Array.from({ length: BULK_ENTRY_OPERATION_CHUNK_SIZE + 1 }, (_, i) => entry(`${i}`))
-    const { succeeded, failed } = await bulkCreateEntries(entries, client, spaceId, environmentId)
+    const { succeeded, failed } = await bulkCreateEntries(entries, client, spaceId, environmentId, requestQueue)
 
     expect(succeeded).toHaveLength(entries.length)
     expect(failed).toHaveLength(0)
@@ -93,7 +117,7 @@ describe('bulkCreateEntries', () => {
     client.raw.get.mockResolvedValue(completedResponse([succeededItem('1'), failedItem(), succeededItem('3')]))
 
     const entries = [entry('1'), entry('2'), entry('3')]
-    const { succeeded, failed } = await bulkCreateEntries(entries, client, spaceId, environmentId)
+    const { succeeded, failed } = await bulkCreateEntries(entries, client, spaceId, environmentId, requestQueue)
 
     expect(succeeded).toEqual([entries[0], entries[2]])
     expect(failed).toEqual([entries[1]])
@@ -110,7 +134,7 @@ describe('bulkCreateEntries', () => {
     client.raw.get.mockResolvedValue(completedResponse([succeededItem('1')]))
 
     const entries = [entry('1'), entry('2')]
-    const { succeeded, failed } = await bulkCreateEntries(entries, client, spaceId, environmentId)
+    const { succeeded, failed } = await bulkCreateEntries(entries, client, spaceId, environmentId, requestQueue)
 
     expect(succeeded).toEqual([entries[0]])
     expect(failed).toEqual([entries[1]])
@@ -123,7 +147,7 @@ describe('bulkCreateEntries', () => {
     client.raw.get.mockResolvedValue({ sys: { id: 'op-1', status: 'failed' }, error: { message: 'nope' } })
 
     const entries = [entry('1')]
-    const { succeeded, failed } = await bulkCreateEntries(entries, client, spaceId, environmentId)
+    const { succeeded, failed } = await bulkCreateEntries(entries, client, spaceId, environmentId, requestQueue)
 
     expect(succeeded).toHaveLength(0)
     expect(failed).toEqual(entries)
@@ -140,7 +164,7 @@ describe('bulkCreateEntries', () => {
     client.raw.get.mockResolvedValue(completedResponse([succeededItem('3'), failedItem(), succeededItem('1')]))
 
     const entries = [entry('1'), entry('2'), entry('3')]
-    const { succeeded, failed } = await bulkCreateEntries(entries, client, spaceId, environmentId)
+    const { succeeded, failed } = await bulkCreateEntries(entries, client, spaceId, environmentId, requestQueue)
 
     expect(succeeded).toEqual([entries[0], entries[2]])
     expect(failed).toEqual([entries[1]])
@@ -151,7 +175,7 @@ describe('bulkCreateEntries', () => {
     client.upload.create.mockRejectedValue(new Error('503 Service Unavailable'))
 
     const entries = [entry('1')]
-    const { succeeded, failed } = await bulkCreateEntries(entries, client, spaceId, environmentId)
+    const { succeeded, failed } = await bulkCreateEntries(entries, client, spaceId, environmentId, requestQueue)
 
     expect(succeeded).toHaveLength(0)
     expect(failed).toEqual(entries)
@@ -166,7 +190,7 @@ describe('bulkUpdateEntries', () => {
     client.raw.get.mockResolvedValue(completedResponse([succeededItem('1')]))
 
     const entries = [entry('1', 6)]
-    const { succeeded, failed } = await bulkUpdateEntries(entries, client, spaceId, environmentId)
+    const { succeeded, failed } = await bulkUpdateEntries(entries, client, spaceId, environmentId, requestQueue)
 
     expect(succeeded).toEqual(entries)
     expect(failed).toHaveLength(0)
@@ -187,7 +211,7 @@ describe('bulkUpdateEntries', () => {
     client.raw.get.mockResolvedValue(completedResponse([succeededItem('1'), failedItem()]))
 
     const entries = [entry('1', 6), entry('2', 6)]
-    const { succeeded, failed } = await bulkUpdateEntries(entries, client, spaceId, environmentId)
+    const { succeeded, failed } = await bulkUpdateEntries(entries, client, spaceId, environmentId, requestQueue)
 
     expect(succeeded).toEqual([entries[0]])
     expect(failed).toEqual([entries[1]])
@@ -200,7 +224,7 @@ describe('bulkUpdateEntries', () => {
     client.raw.get.mockResolvedValue({ sys: { id: 'op-1', status: 'failed' }, error: { message: 'nope' } })
 
     const entries = [entry('1', 6)]
-    const { succeeded, failed } = await bulkUpdateEntries(entries, client, spaceId, environmentId)
+    const { succeeded, failed } = await bulkUpdateEntries(entries, client, spaceId, environmentId, requestQueue)
 
     expect(succeeded).toHaveLength(0)
     expect(failed).toEqual(entries)

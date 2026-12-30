@@ -1,3 +1,4 @@
+import PQueue from 'p-queue'
 import { PlainClientAPI } from 'contentful-management'
 import { logEmitter } from 'contentful-batch-libs'
 import { chunk } from './bulk-action-publishing'
@@ -12,16 +13,20 @@ const POLL_MAX_ATTEMPTS = 300
 
 type BulkEntryOperationResult = { succeeded: any[], failed: any[] }
 
+// Only the HTTP call goes through requestQueue, same as asset processing (AIS-1345) -
+// the setTimeout wait happens outside it so a job waiting on completion doesn't hold a
+// rate-limit slot the whole time.
 async function waitForBulkEntryOperation (
   client: PlainClientAPI,
   spaceId: string,
   environmentId: string,
-  operationId: string
+  operationId: string,
+  requestQueue: PQueue
 ): Promise<any> {
   const url = `/spaces/${spaceId}/environments/${environmentId}/bulk_operations/${operationId}`
 
   for (let attempt = 0; attempt < POLL_MAX_ATTEMPTS; attempt++) {
-    const operation: any = await client.raw.get(url)
+    const operation: any = await requestQueue.add(() => client.raw.get(url))
     if (operation.sys.status === 'completed' || operation.sys.status === 'failed') {
       return operation
     }
@@ -81,7 +86,8 @@ async function runBulkEntryOperation (
   buildPayload: (entry: any) => any,
   client: PlainClientAPI,
   spaceId: string,
-  environmentId: string
+  environmentId: string,
+  requestQueue: PQueue
 ): Promise<BulkEntryOperationResult> {
   const succeeded: any[] = []
   const failed: any[] = []
@@ -89,14 +95,14 @@ async function runBulkEntryOperation (
   for (const batch of chunk(entries, BULK_ENTRY_OPERATION_CHUNK_SIZE)) {
     try {
       const file = JSON.stringify(batch.map(buildPayload))
-      const upload = await client.upload.create({ spaceId, environmentId } as any, { file: Buffer.from(file) } as any)
+      const upload = await requestQueue.add(() => client.upload.create({ spaceId, environmentId } as any, { file: Buffer.from(file) } as any))
 
-      const operation: any = await client.raw.post(
+      const operation: any = await requestQueue.add(() => client.raw.post(
         `/spaces/${spaceId}/environments/${environmentId}/bulk_operations/entries/${action}`,
         { upload: { sys: { type: 'Upload', id: upload.sys.id } } }
-      )
+      ))
 
-      const completed = await waitForBulkEntryOperation(client, spaceId, environmentId, operation.sys.id)
+      const completed = await waitForBulkEntryOperation(client, spaceId, environmentId, operation.sys.id, requestQueue)
 
       const perItem = completed.sys.status === 'completed' || completed.sys.status === 'failed'
         ? splitByItemResult(batch, completed.result?.items)
@@ -125,7 +131,8 @@ export async function bulkCreateEntries (
   entries: any[],
   client: PlainClientAPI,
   spaceId: string,
-  environmentId: string
+  environmentId: string,
+  requestQueue: PQueue
 ): Promise<BulkEntryOperationResult> {
   return runBulkEntryOperation(
     'create',
@@ -136,7 +143,8 @@ export async function bulkCreateEntries (
     }),
     client,
     spaceId,
-    environmentId
+    environmentId,
+    requestQueue
   )
 }
 
@@ -150,7 +158,8 @@ export async function bulkUpdateEntries (
   entries: any[],
   client: PlainClientAPI,
   spaceId: string,
-  environmentId: string
+  environmentId: string,
+  requestQueue: PQueue
 ): Promise<BulkEntryOperationResult> {
   return runBulkEntryOperation(
     'update',
@@ -161,6 +170,7 @@ export async function bulkUpdateEntries (
     }),
     client,
     spaceId,
-    environmentId
+    environmentId,
+    requestQueue
   )
 }

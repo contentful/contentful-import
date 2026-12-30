@@ -122,12 +122,12 @@ async function bulkPublishEntities(entities: any[], client: PlainClientAPI, spac
   const published: any[] = []
 
   if (localeScoped.length > 0) {
-    const result = await runBulkActionPublishV2(localeScoped, localePublishing!.localesByEntityId, client, spaceId, environmentId)
+    const result = await runBulkActionPublishV2(localeScoped, localePublishing!.localesByEntityId, client, spaceId, environmentId, requestQueue)
     published.push(...result.published)
   }
 
   if (wholeEntity.length > 0) {
-    const result = await runBulkActionPublish(wholeEntity, client, spaceId, environmentId)
+    const result = await runBulkActionPublish(wholeEntity, client, spaceId, environmentId, requestQueue)
     published.push(...result.published)
   }
 

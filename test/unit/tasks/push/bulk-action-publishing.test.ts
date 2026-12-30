@@ -1,3 +1,4 @@
+import PQueue from 'p-queue'
 import {
   chunk,
   waitForBulkAction,
@@ -21,6 +22,12 @@ const mockEmit = jest.mocked(logEmitter.emit)
 
 const spaceId = 'test-space'
 const environmentId = 'master'
+
+let requestQueue: PQueue
+
+beforeEach(() => {
+  requestQueue = new PQueue({ interval: 1000, intervalCap: 1000 })
+})
 
 afterEach(() => {
   mockEmit.mockClear()
@@ -48,7 +55,7 @@ describe('waitForBulkAction', () => {
       .mockResolvedValueOnce({ sys: { id: 'action-1', status: 'inProgress' } })
       .mockResolvedValueOnce({ sys: { id: 'action-1', status: 'succeeded' } })
 
-    const result = await waitForBulkAction(client, spaceId, environmentId, 'action-1', 0, 10)
+    const result = await waitForBulkAction(client, spaceId, environmentId, 'action-1', requestQueue, 0, 10)
 
     expect(result.sys.status).toBe('succeeded')
     expect(client.bulkAction.get).toHaveBeenCalledTimes(3)
@@ -58,7 +65,7 @@ describe('waitForBulkAction', () => {
     const client = makeClient()
     client.bulkAction.get.mockResolvedValueOnce({ sys: { id: 'action-1', status: 'failed' }, error: { message: 'nope' } })
 
-    const result = await waitForBulkAction(client, spaceId, environmentId, 'action-1', 0, 10)
+    const result = await waitForBulkAction(client, spaceId, environmentId, 'action-1', requestQueue, 0, 10)
 
     expect(result.sys.status).toBe('failed')
     expect(client.bulkAction.get).toHaveBeenCalledTimes(1)
@@ -68,7 +75,7 @@ describe('waitForBulkAction', () => {
     const client = makeClient()
     client.bulkAction.get.mockResolvedValue({ sys: { id: 'action-1', status: 'inProgress' } })
 
-    await expect(waitForBulkAction(client, spaceId, environmentId, 'action-1', 0, 3))
+    await expect(waitForBulkAction(client, spaceId, environmentId, 'action-1', requestQueue, 0, 3))
       .rejects.toThrow(/polling timed out/)
     expect(client.bulkAction.get).toHaveBeenCalledTimes(3)
   })
@@ -85,7 +92,7 @@ describe('runBulkActionPublish', () => {
     client.bulkAction.get.mockResolvedValue({ sys: { id: 'action-1', status: 'succeeded' } })
 
     const entities = [entity('Entry', '1'), entity('Entry', '2')]
-    const { published, needsFallback } = await runBulkActionPublish(entities, client, spaceId, environmentId)
+    const { published, needsFallback } = await runBulkActionPublish(entities, client, spaceId, environmentId, requestQueue)
 
     expect(published).toEqual(entities)
     expect(needsFallback).toHaveLength(0)
@@ -97,13 +104,31 @@ describe('runBulkActionPublish', () => {
     ])
   })
 
+  // AIS-1462 follow-up: neither the submit nor the poll call was going through the
+  // app's shared, rate-limited requestQueue at all, so bulk publish traffic silently
+  // ignored --rate-limit (a different shape of bug than AIS-1345/#1728, which was a
+  // poll loop holding a queue slot hostage while waiting - this queue was never
+  // touched in the first place).
+  test('paces the submit and poll calls through the shared requestQueue', async () => {
+    const client = makeClient()
+    client.bulkAction.publish.mockResolvedValue({ sys: { id: 'action-1', status: 'created' } })
+    client.bulkAction.get.mockResolvedValue({ sys: { id: 'action-1', status: 'succeeded' } })
+
+    const addSpy = jest.spyOn(requestQueue, 'add')
+
+    await runBulkActionPublish([entity('Entry', '1')], client, spaceId, environmentId, requestQueue)
+
+    // One call for the submit, one for the single poll.
+    expect(addSpy).toHaveBeenCalledTimes(2)
+  })
+
   test('splits entities larger than the batch size into multiple batches', async () => {
     const client = makeClient()
     client.bulkAction.publish.mockResolvedValue({ sys: { id: 'action-1', status: 'created' } })
     client.bulkAction.get.mockResolvedValue({ sys: { id: 'action-1', status: 'succeeded' } })
 
     const entities = Array.from({ length: BULK_ACTION_BATCH_SIZE + 1 }, (_, i) => entity('Asset', `${i}`))
-    const { published, needsFallback } = await runBulkActionPublish(entities, client, spaceId, environmentId)
+    const { published, needsFallback } = await runBulkActionPublish(entities, client, spaceId, environmentId, requestQueue)
 
     expect(published).toHaveLength(entities.length)
     expect(needsFallback).toHaveLength(0)
@@ -116,7 +141,7 @@ describe('runBulkActionPublish', () => {
     client.bulkAction.get.mockResolvedValue({ sys: { id: 'action-1', status: 'failed' }, error: { message: 'nope' } })
 
     const entities = [entity('Entry', '1')]
-    const { published, needsFallback } = await runBulkActionPublish(entities, client, spaceId, environmentId)
+    const { published, needsFallback } = await runBulkActionPublish(entities, client, spaceId, environmentId, requestQueue)
 
     expect(published).toHaveLength(0)
     expect(needsFallback).toEqual(entities)
@@ -138,7 +163,7 @@ describe('runBulkActionPublish', () => {
     client.bulkAction.get.mockResolvedValue({ sys: { id: 'action-1', status: 'succeeded' } })
 
     const entities = Array.from({ length: BULK_ACTION_BATCH_SIZE * 8 }, (_, i) => entity('Entry', `${i}`))
-    await runBulkActionPublish(entities, client, spaceId, environmentId)
+    await runBulkActionPublish(entities, client, spaceId, environmentId, requestQueue)
 
     expect(client.bulkAction.publish).toHaveBeenCalledTimes(8)
     expect(peakInFlight).toBeLessThanOrEqual(5)
@@ -149,7 +174,7 @@ describe('runBulkActionPublish', () => {
     client.bulkAction.publish.mockRejectedValue(new Error('503 Service Unavailable'))
 
     const entities = [entity('Entry', '1')]
-    const { published, needsFallback } = await runBulkActionPublish(entities, client, spaceId, environmentId)
+    const { published, needsFallback } = await runBulkActionPublish(entities, client, spaceId, environmentId, requestQueue)
 
     expect(published).toHaveLength(0)
     expect(needsFallback).toEqual(entities)
@@ -171,7 +196,7 @@ describe('runBulkActionPublish', () => {
     })
 
     const entities = [entity('Entry', '1'), entity('Entry', '2')]
-    const { published, needsFallback } = await runBulkActionPublish(entities, client, spaceId, environmentId)
+    const { published, needsFallback } = await runBulkActionPublish(entities, client, spaceId, environmentId, requestQueue)
 
     expect(published).toEqual([entity('Entry', '1')])
     expect(needsFallback).toEqual([entity('Entry', '2')])
@@ -187,7 +212,7 @@ describe('runBulkActionPublish', () => {
     })
 
     const entities = [entity('Entry', '1'), entity('Entry', '2')]
-    const { published, needsFallback } = await runBulkActionPublish(entities, client, spaceId, environmentId)
+    const { published, needsFallback } = await runBulkActionPublish(entities, client, spaceId, environmentId, requestQueue)
 
     expect(published).toHaveLength(0)
     expect(needsFallback).toEqual(entities)
@@ -202,7 +227,7 @@ describe('runBulkActionPublishV2', () => {
 
     const entities = [entity('Entry', '1')]
     const localesByEntityId = new Map([['1', ['en-US']]])
-    const { published, needsFallback } = await runBulkActionPublishV2(entities, localesByEntityId, client, spaceId, environmentId)
+    const { published, needsFallback } = await runBulkActionPublishV2(entities, localesByEntityId, client, spaceId, environmentId, requestQueue)
 
     expect(published).toEqual(entities)
     expect(needsFallback).toHaveLength(0)
@@ -222,7 +247,7 @@ describe('runBulkActionPublishV2', () => {
 
     const entities = [entity('Entry', '1'), entity('Entry', '2')]
     const localesByEntityId = new Map([['1', ['en-US']], ['2', ['en-US']]])
-    const { published, needsFallback } = await runBulkActionPublishV2(entities, localesByEntityId, client, spaceId, environmentId)
+    const { published, needsFallback } = await runBulkActionPublishV2(entities, localesByEntityId, client, spaceId, environmentId, requestQueue)
 
     expect(published).toHaveLength(0)
     expect(needsFallback).toEqual(entities)
@@ -238,10 +263,10 @@ describe('runBulkActionPublishV2', () => {
     const localesByEntityId = new Map([['1', ['en-US']], ['2', ['en-US']]])
 
     // First call latches the client.
-    await runBulkActionPublishV2([entity('Entry', '1')], localesByEntityId, client, spaceId, environmentId)
+    await runBulkActionPublishV2([entity('Entry', '1')], localesByEntityId, client, spaceId, environmentId, requestQueue)
     client.bulkAction.publishV2.mockClear()
 
-    const { published, needsFallback } = await runBulkActionPublishV2([entity('Entry', '2')], localesByEntityId, client, spaceId, environmentId)
+    const { published, needsFallback } = await runBulkActionPublishV2([entity('Entry', '2')], localesByEntityId, client, spaceId, environmentId, requestQueue)
 
     expect(published).toHaveLength(0)
     expect(needsFallback).toEqual([entity('Entry', '2')])
@@ -254,7 +279,7 @@ describe('runBulkActionPublishV2', () => {
 
     const entities = [entity('Entry', '1')]
     const localesByEntityId = new Map([['1', ['en-US']]])
-    const { published, needsFallback } = await runBulkActionPublishV2(entities, localesByEntityId, client, spaceId, environmentId)
+    const { published, needsFallback } = await runBulkActionPublishV2(entities, localesByEntityId, client, spaceId, environmentId, requestQueue)
 
     expect(published).toHaveLength(0)
     expect(needsFallback).toEqual(entities)
@@ -269,7 +294,7 @@ describe('runBulkActionUnpublish', () => {
     client.bulkAction.get.mockResolvedValue({ sys: { id: 'action-1', status: 'succeeded' } })
 
     const entities = [entity('Entry', '1'), entity('Asset', '2')]
-    const { published, needsFallback } = await runBulkActionUnpublish(entities, client, spaceId, environmentId)
+    const { published, needsFallback } = await runBulkActionUnpublish(entities, client, spaceId, environmentId, requestQueue)
 
     expect(published).toEqual(entities)
     expect(needsFallback).toHaveLength(0)
@@ -281,7 +306,7 @@ describe('runBulkActionUnpublish', () => {
     client.bulkAction.get.mockResolvedValue({ sys: { id: 'action-1', status: 'failed' }, error: { message: 'nope' } })
 
     const entities = [entity('Entry', '1')]
-    const { published, needsFallback } = await runBulkActionUnpublish(entities, client, spaceId, environmentId)
+    const { published, needsFallback } = await runBulkActionUnpublish(entities, client, spaceId, environmentId, requestQueue)
 
     expect(published).toHaveLength(0)
     expect(needsFallback).toEqual(entities)

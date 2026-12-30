@@ -159,7 +159,7 @@ export async function createEntries({ context, entities, destinationEntitiesById
   }
 
   if (toCreate.length > 0) {
-    const { succeeded, failed } = await bulkCreateEntries(toCreate, client, spaceId, environmentId)
+    const { succeeded, failed } = await bulkCreateEntries(toCreate, client, spaceId, environmentId, requestQueue)
 
     for (const entry of succeeded) {
       // The Bulk Entry Content Operations API doesn't return the created entity, only
@@ -173,7 +173,7 @@ export async function createEntries({ context, entities, destinationEntitiesById
   }
 
   if (toUpdate.length > 0) {
-    const { succeeded, failed } = await bulkUpdateEntries(toUpdate, client, spaceId, environmentId)
+    const { succeeded, failed } = await bulkUpdateEntries(toUpdate, client, spaceId, environmentId, requestQueue)
 
     for (const entry of succeeded) {
       // Same limitation as create: assume the version the update was sent at, +1.

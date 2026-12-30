@@ -29,6 +29,15 @@ export function chunk<T> (items: T[], size: number): T[][] {
  * pending requests"` storm, which the SDK's own 429 retry can't recover from when 20+
  * requests are all retrying in lockstep for the same 5 slots. This fixes that by never
  * having more than BULK_ACTION_CONCURRENCY batches in flight.
+ *
+ * This is independent of, and doesn't replace, the shared `requestQueue` (--rate-limit,
+ * default 7/s) that every request in the import goes through, including each batch's
+ * own submit/poll calls (see `waitForBulkAction`). The two rarely collide in practice: a
+ * batch holds its concurrency-5 slot for the whole poll loop, but only actually asks
+ * requestQueue for a slot at the instant it submits or polls - the wait between polls
+ * happens outside both queues - so the worst-case simultaneous request burst from this
+ * is 5, under the default rate limit. A user-set --rate-limit below 5 is what makes
+ * requestQueue the binding constraint instead.
  */
 async function runBatchesWithConcurrency<T> (batches: T[][], task: (batch: T[]) => Promise<void>): Promise<void> {
   const queue = new PQueue({ concurrency: BULK_ACTION_CONCURRENCY })
@@ -44,18 +53,23 @@ async function runBatchesWithConcurrency<T> (batches: T[][], task: (batch: T[]) 
 // per-entity publish, which then hit VersionMismatch because the V2 publish had in
 // fact already gone through server-side (confirmed against a live space: AIS-1462
 // benchmark run against a live space, lost 250/250 locale-scoped entries this way).
+//
+// Only the poll's HTTP call goes through requestQueue, same as asset processing
+// (AIS-1345/#1728) - the setTimeout wait happens outside it so a batch waiting on
+// completion doesn't hold a rate-limit slot the whole time.
 export async function waitForBulkAction (
   client: PlainClientAPI,
   spaceId: string,
   environmentId: string,
   bulkActionId: string,
+  requestQueue: PQueue,
   pollIntervalMs = POLL_INTERVAL_MS,
   maxAttempts = POLL_MAX_ATTEMPTS,
   apiVersion: 'v1' | 'v2' = 'v1'
 ): Promise<any> {
   const getAction = apiVersion === 'v2' ? client.bulkAction.getV2 : client.bulkAction.get
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const action: any = await getAction({ spaceId, environmentId, bulkActionId } as any)
+    const action: any = await requestQueue.add(() => getAction({ spaceId, environmentId, bulkActionId } as any))
     if (action.sys.status === 'succeeded' || action.sys.status === 'failed') {
       return action
     }
@@ -107,17 +121,18 @@ export async function runBulkActionPublish (
   entities: any[],
   client: PlainClientAPI,
   spaceId: string,
-  environmentId: string
+  environmentId: string,
+  requestQueue: PQueue
 ): Promise<BulkPublishResult> {
   const published: any[] = []
   const needsFallback: any[] = []
 
-  await runBatchesWithConcurrency(chunk(entities, BULK_ACTION_BATCH_SIZE), (batch) => runPublishBatch(batch, client, spaceId, environmentId, published, needsFallback))
+  await runBatchesWithConcurrency(chunk(entities, BULK_ACTION_BATCH_SIZE), (batch) => runPublishBatch(batch, client, spaceId, environmentId, requestQueue, published, needsFallback))
 
   return { published, needsFallback }
 }
 
-async function runPublishBatch (batch: any[], client: PlainClientAPI, spaceId: string, environmentId: string, published: any[], needsFallback: any[]) {
+async function runPublishBatch (batch: any[], client: PlainClientAPI, spaceId: string, environmentId: string, requestQueue: PQueue, published: any[], needsFallback: any[]) {
   const payload = {
     entities: {
       sys: { type: 'Array' as const },
@@ -128,8 +143,8 @@ async function runPublishBatch (batch: any[], client: PlainClientAPI, spaceId: s
   }
 
   try {
-    const action = await client.bulkAction.publish({ spaceId, environmentId } as any, payload as any)
-    const completed = await waitForBulkAction(client, spaceId, environmentId, action.sys.id)
+    const action = await requestQueue.add(() => client.bulkAction.publish({ spaceId, environmentId } as any, payload as any))
+    const completed = await waitForBulkAction(client, spaceId, environmentId, action.sys.id, requestQueue)
 
     if (completed.sys.status === 'succeeded') {
       published.push(...batch)
@@ -167,17 +182,18 @@ export async function runBulkActionPublishV2 (
   localesByEntityId: Map<string, string[]>,
   client: PlainClientAPI,
   spaceId: string,
-  environmentId: string
+  environmentId: string,
+  requestQueue: PQueue
 ): Promise<BulkPublishResult> {
   const published: any[] = []
   const needsFallback: any[] = []
 
-  await runBatchesWithConcurrency(chunk(entities, BULK_ACTION_BATCH_SIZE), (batch) => runPublishV2Batch(batch, localesByEntityId, client, spaceId, environmentId, published, needsFallback))
+  await runBatchesWithConcurrency(chunk(entities, BULK_ACTION_BATCH_SIZE), (batch) => runPublishV2Batch(batch, localesByEntityId, client, spaceId, environmentId, requestQueue, published, needsFallback))
 
   return { published, needsFallback }
 }
 
-async function runPublishV2Batch (batch: any[], localesByEntityId: Map<string, string[]>, client: PlainClientAPI, spaceId: string, environmentId: string, published: any[], needsFallback: any[]) {
+async function runPublishV2Batch (batch: any[], localesByEntityId: Map<string, string[]>, client: PlainClientAPI, spaceId: string, environmentId: string, requestQueue: PQueue, published: any[], needsFallback: any[]) {
   // Locale scoping may have been marked unavailable by a batch that finished sooner -
   // skip straight to fallback rather than make a call we already know will be rejected.
   if (isLocaleScopingUnavailable(client)) {
@@ -194,8 +210,8 @@ async function runPublishV2Batch (batch: any[], localesByEntityId: Map<string, s
   }
 
   try {
-    const action = await client.bulkAction.publishV2({ spaceId, environmentId } as any, payload as any)
-    const completed = await waitForBulkAction(client, spaceId, environmentId, action.sys.id, POLL_INTERVAL_MS, POLL_MAX_ATTEMPTS, 'v2')
+    const action = await requestQueue.add(() => client.bulkAction.publishV2({ spaceId, environmentId } as any, payload as any))
+    const completed = await waitForBulkAction(client, spaceId, environmentId, action.sys.id, requestQueue, POLL_INTERVAL_MS, POLL_MAX_ATTEMPTS, 'v2')
 
     if (completed.sys.status === 'succeeded') {
       published.push(...batch)
@@ -231,7 +247,8 @@ export async function runBulkActionUnpublish (
   entities: any[],
   client: PlainClientAPI,
   spaceId: string,
-  environmentId: string
+  environmentId: string,
+  requestQueue: PQueue
 ): Promise<BulkPublishResult> {
   const published: any[] = []
   const needsFallback: any[] = []
@@ -247,8 +264,8 @@ export async function runBulkActionUnpublish (
     }
 
     try {
-      const action = await client.bulkAction.unpublish({ spaceId, environmentId } as any, payload as any)
-      const completed = await waitForBulkAction(client, spaceId, environmentId, action.sys.id)
+      const action = await requestQueue.add(() => client.bulkAction.unpublish({ spaceId, environmentId } as any, payload as any))
+      const completed = await waitForBulkAction(client, spaceId, environmentId, action.sys.id, requestQueue)
 
       if (completed.sys.status === 'succeeded') {
         published.push(...batch)
