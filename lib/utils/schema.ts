@@ -89,12 +89,6 @@ const payloadSchema = Joi.object({
   webhooks: Joi.array().items(webhookSchema)
 })
 export {
-  entrySchema,
-  contentTypeSchema,
-  tagSchema,
-  localeSchema,
   webhookSchema,
-  editorInterfaceSchema,
-  assetSchema,
   payloadSchema
 }

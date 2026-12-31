@@ -1,6 +1,6 @@
 import { logEmitter } from 'contentful-batch-libs'
 import type { LocaleProps, PlainClientAPI } from 'contentful-management'
-import PQueue from 'p-queue'
+import type PQueue from 'p-queue'
 
 import { batchedPageQuery } from '../tasks/get-destination-data'
 

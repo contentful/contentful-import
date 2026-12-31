@@ -291,7 +291,5 @@ export {
   upgradeExperienceFragment,
   upgradeExperience,
   upgradeNode,
-  upgradeContentBindings,
-  upgradeSlotDefinitions,
-  upgradeContentPropertyTypeRefs
+  upgradeContentBindings
 }

@@ -3,8 +3,9 @@ import { find, assign, get, omitBy, omit } from 'lodash-es'
 import { getEntityName, logEmitter } from 'contentful-batch-libs'
 import { ContentfulEntityError } from '../../utils/errors'
 import { TransformedSourceData, TransformedSourceDataUnion } from '../../types'
-import PQueue from 'p-queue'
+import type PQueue from 'p-queue'
 import { AssetProps, ContentTypeProps, EntryProps, LocaleProps, PlainClientAPI, WebhookProps } from 'contentful-management'
+import { bulkCreateEntries, bulkUpdateEntries } from './bulk-entry-operations'
 
 type CreateEntitiesParams = {
   context: PushToSpaceContext,
@@ -12,6 +13,25 @@ type CreateEntitiesParams = {
   destinationEntitiesById: Map<string, any>,
   skipUpdates?: boolean,
   requestQueue: PQueue
+}
+
+// A just-published content type can lag behind the entry-creation path it
+// gates, so a brand-new entry can get rejected as referencing a content type
+// that "could not be found or was not activated" even though the publish
+// response already came back successfully. This is not a lag in the content
+// type's own record - client.contentType.get() reflects the publish
+// instantly, which is why polling it (an earlier version of this function)
+// never actually waited for anything. Per Contentful's internal
+// architecture, entry-create validation reads content-type metadata from a
+// separate, asynchronously-updated projection (schema registry SDL and/or a
+// content-type data-version bump applied in a follow-up call after publish
+// returns) that has no client-observable readiness signal. So there is
+// nothing to poll - only a bounded unconditional wait, sized to the "a few
+// seconds" propagation window Contentful's own docs describe. See AIS-1476.
+const CONTENT_TYPE_ACTIVATION_PROPAGATION_DELAY_MS = 3000
+
+export async function waitForContentTypeActivationPropagation (): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, CONTENT_TYPE_ACTIVATION_PROPAGATION_DELAY_MS))
 }
 
 export type PushToSpaceContext = {
@@ -108,14 +128,104 @@ async function createEntitiesInSequence({ context, entities, destinationEntities
 }
 
 /**
- * Creates a list of entries
+ * Creates a list of entries via the Bulk Entry Content Operations API, falling back
+ * to the existing per-entity `createEntry` for anything bulk couldn't handle - entries
+ * skipped outright (`skipUpdates`), and any chunk bulk itself rejected.
  */
 export async function createEntries({ context, entities, destinationEntitiesById, skipUpdates, requestQueue }) {
-  const createdEntries = await Promise.all(entities.map((entry) => {
-    return createEntry({ entry, context, destinationEntitiesById, skipUpdates, requestQueue })
-  }))
+  const { client, spaceId, environmentId } = context
+
+  const toCreate: any[] = []
+  const toUpdate: any[] = []
+  const createdEntries: any[] = []
+  const entryByTransformedId = new Map<string, any>()
+
+  for (const entry of entities) {
+    const destinationEntry = getDestinationEntityForSourceEntity(destinationEntitiesById, entry.transformed)
+
+    if (destinationEntry && skipUpdates) {
+      creationSuccessNotifier('skip', entry.transformed)
+      createdEntries.push(entry.transformed)
+      continue
+    }
+
+    entryByTransformedId.set(entry.transformed.sys.id, entry)
+
+    if (destinationEntry) {
+      toUpdate.push(assign({}, entry.transformed, { sys: assign({}, entry.transformed.sys, { version: destinationEntry.sys.version }) }))
+    } else {
+      toCreate.push(entry.transformed)
+    }
+  }
+
+  if (toCreate.length > 0) {
+    const { succeeded, failed } = await bulkCreateEntries(toCreate, client, spaceId, environmentId)
+
+    for (const entry of succeeded) {
+      // The Bulk Entry Content Operations API doesn't return the created entity, only
+      // success/failure per item - a newly created entry is always version 1.
+      const created = assign({}, entry, { sys: assign({}, entry.sys, { version: 1 }) })
+      creationSuccessNotifier('create', created)
+      createdEntries.push(created)
+    }
+
+    await createFallbackEntries(failed, entryByTransformedId, context, destinationEntitiesById, skipUpdates, requestQueue, createdEntries)
+  }
+
+  if (toUpdate.length > 0) {
+    const { succeeded, failed } = await bulkUpdateEntries(toUpdate, client, spaceId, environmentId)
+
+    for (const entry of succeeded) {
+      // Same limitation as create: assume the version the update was sent at, +1.
+      const updated = assign({}, entry, { sys: assign({}, entry.sys, { version: entry.sys.version + 1 }) })
+      creationSuccessNotifier('update', updated)
+      createdEntries.push(updated)
+    }
+
+    await createFallbackEntries(failed, entryByTransformedId, context, destinationEntitiesById, skipUpdates, requestQueue, createdEntries)
+  }
 
   return createdEntries.filter((entry) => entry)
+}
+
+async function createFallbackEntries(failedTransformedEntries: any[], entryByTransformedId: Map<string, any>, context: PushToSpaceContext, destinationEntitiesById: Map<string, any>, skipUpdates: boolean | undefined, requestQueue: PQueue, createdEntries: any[]) {
+  await Promise.all(failedTransformedEntries.map(async (transformedEntry) => {
+    const entry = entryByTransformedId.get(transformedEntry.sys.id)
+    const createdEntry = await createEntry({ entry, context, destinationEntitiesById, skipUpdates, requestQueue })
+    if (createdEntry) {
+      createdEntries.push(createdEntry)
+    }
+  }))
+}
+
+// A just-published content type can lag behind the entry-creation path it
+// gates, so a brand-new entry occasionally gets rejected as referencing a
+// content type that "could not be found or was not activated" even though
+// the publish already succeeded. Retrying rides out that window. A flat 3
+// attempts/1s apart (~2s worst case) wasn't enough margin on a brand-new
+// space (observed failing in CI); exponential backoff gives ~15s of margin
+// worst case while still succeeding on the first attempt in the common case.
+const CONTENT_TYPE_ACTIVATION_RETRY_ATTEMPTS = 5
+const CONTENT_TYPE_ACTIVATION_RETRY_BASE_DELAY_MS = 1000
+
+function isContentTypeActivationRaceError (err: any): boolean {
+  return typeof err?.message === 'string' && err.message.includes('could not be found or was not activated')
+}
+
+async function withContentTypeActivationRetry<T> (fn: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; attempt <= CONTENT_TYPE_ACTIVATION_RETRY_ATTEMPTS; attempt++) {
+    try {
+      return await fn()
+    } catch (err) {
+      if (attempt === CONTENT_TYPE_ACTIVATION_RETRY_ATTEMPTS || !isContentTypeActivationRaceError(err)) {
+        throw err
+      }
+      const delay = CONTENT_TYPE_ACTIVATION_RETRY_BASE_DELAY_MS * 2 ** (attempt - 1)
+      await new Promise((resolve) => setTimeout(resolve, delay))
+    }
+  }
+  /* istanbul ignore next -- unreachable: loop always returns or throws */
+  throw new Error('unreachable')
 }
 
 async function createEntry({ entry, context, destinationEntitiesById, skipUpdates, requestQueue }) {
@@ -132,7 +242,7 @@ async function createEntry({ entry, context, destinationEntitiesById, skipUpdate
     const createdOrUpdatedEntry = await requestQueue.add(() => {
       return destinationEntry
         ? updateDestinationWithSourceData(context, destinationEntry, entry.transformed)
-        : createEntryInDestination(context, contentTypeId, entry.transformed)
+        : withContentTypeActivationRetry(() => createEntryInDestination(context, contentTypeId, entry.transformed))
     })
 
     creationSuccessNotifier(operation, createdOrUpdatedEntry)

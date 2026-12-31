@@ -1,9 +1,9 @@
-const { execFileSync } = require('child_process')
+import { execFileSync } from 'child_process'
 
-// tsup inlines package.json, so rebuild after @semantic-release/npm writes the release version.
+// tsdown inlines package.json, so rebuild after @semantic-release/npm writes the release version.
 // Keep this plugin after @semantic-release/npm.
 
-module.exports = {
+export default {
   prepare: (_, { cwd, env }) => {
     execFileSync('npm', ['run', 'build'], {
       cwd,

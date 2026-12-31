@@ -8,27 +8,14 @@ import { pathToFileURL } from 'url'
 // processes, mirroring how a real consumer loads the package. Anything that
 // only runs the TypeScript source through ts-jest (as the rest of the suite
 // does) would miss packaging-only failures like a broken ESM build or a
-// CJS/ESM interop mismatch in the CLI binary — both of which have shipped
-// undetected in the past.
+// module-loading mismatch in the CLI binary — both of which have shipped
+// undetected in the past. This package is ESM-only (no CJS output).
 
 const rootDir = resolve(__dirname, '../..')
-const cjsEntry = resolve(rootDir, 'dist/index.js')
 const esmEntry = resolve(rootDir, 'dist/index.mjs')
 const binPath = resolve(rootDir, 'bin/contentful-import')
 
 describe('packaged entry points', () => {
-  test('dist/index.js is requireable and exposes the import function directly (CJS consumers)', () => {
-    const output = execFileSync('node', ['-e', `
-      const spaceImport = require(${JSON.stringify(cjsEntry)})
-      if (typeof spaceImport !== 'function') {
-        throw new Error('expected default export to be a function, got ' + typeof spaceImport)
-      }
-      console.log('ok')
-    `]).toString().trim()
-
-    expect(output).toBe('ok')
-  })
-
   test('dist/index.mjs loads under the native ESM loader and exposes the import function as the default export', () => {
     const entryUrl = pathToFileURL(esmEntry).href
     const output = execFileSync('node', ['--input-type=module', '-e', `

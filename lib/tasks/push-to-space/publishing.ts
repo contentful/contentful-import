@@ -1,7 +1,7 @@
 import { getEntityName, logEmitter } from 'contentful-batch-libs'
 import { ContentfulEntityError } from '../../utils/errors'
 import { ResourcesUnion } from '../../types'
-import PQueue from 'p-queue'
+import type PQueue from 'p-queue'
 import { PlainClientAPI } from 'contentful-management'
 import {
   destinationScopedThePublish,
@@ -10,6 +10,7 @@ import {
   markLocaleScopingUnavailable
 } from '../../utils/locale-publishing'
 import type { LocalePublishPlan } from '../../utils/resolve-publish-locales'
+import { runBulkActionPublish, runBulkActionPublishV2 } from './bulk-action-publishing'
 
 type PublishArchiveParams = {
   entities: any[]
@@ -84,9 +85,63 @@ export async function publishEntities({ entities, client, spaceId, environmentId
   const type = entity.sys.type || 'unknown type'
   logEmitter.emit('info', `Publishing ${entities.length} ${type}s`)
 
-  const result = await runQueue(entities, [], client, spaceId, environmentId, requestQueue, localePublishing)
+  // Content types are not a Bulk Action entity type - they stay on the per-entity path.
+  const result = type === 'Entry' || type === 'Asset'
+    ? await bulkPublishEntities(entities, client, spaceId, environmentId, requestQueue, localePublishing)
+    : await runQueue(entities, [], client, spaceId, environmentId, requestQueue, localePublishing)
+
   logEmitter.emit('info', `Successfully published ${result.length} ${type}s`)
   return result
+}
+
+/**
+ * Publishes Entries/Assets via the Bulk Action API, falling back to the existing
+ * per-entity `runQueue` for anything bulk couldn't handle: entities needing locale
+ * demotion (not implemented for the bulk V2 path - demotion needs the publish+demote
+ * dance `publishEntityLocales` already does), and any batch bulk itself rejected.
+ */
+async function bulkPublishEntities(entities: any[], client: PlainClientAPI, spaceId: string, environmentId: string, requestQueue: PQueue, localePublishing?: LocalePublishPlan) {
+  const localeScoped: any[] = []
+  const wholeEntity: any[] = []
+
+  for (const entity of entities) {
+    const locales = localePublishing && !isLocaleScopingUnavailable(client)
+      ? localePublishing.localesByEntityId.get(entity.sys.id)
+      : undefined
+
+    // Entities needing locale demotion skip bulk entirely - demotion needs the
+    // publish+demote dance `publishEntityLocales` already does, not implemented for
+    // the bulk V2 path - and fall straight through to the per-entity fallback below.
+    if (!locales) {
+      wholeEntity.push(entity)
+    } else if (!localePublishing?.demoteLocalesByEntityId.get(entity.sys.id)?.length) {
+      localeScoped.push(entity)
+    }
+  }
+
+  const published: any[] = []
+
+  if (localeScoped.length > 0) {
+    const result = await runBulkActionPublishV2(localeScoped, localePublishing!.localesByEntityId, client, spaceId, environmentId)
+    published.push(...result.published)
+  }
+
+  if (wholeEntity.length > 0) {
+    const result = await runBulkActionPublish(wholeEntity, client, spaceId, environmentId)
+    published.push(...result.published)
+  }
+
+  // Derived from `entities` (not accumulated during the split above) so the fallback
+  // queue preserves the original entity order, same as the pre-bulk per-entity path.
+  const publishedIds = new Set(published.map((entity) => entity.sys.id))
+  const needsFallback = entities.filter((entity) => !publishedIds.has(entity.sys.id))
+
+  if (needsFallback.length > 0) {
+    const fallbackResult = await runQueue(needsFallback, [], client, spaceId, environmentId, requestQueue, localePublishing)
+    published.push(...fallbackResult)
+  }
+
+  return published
 }
 
 export async function archiveEntities({ entities, client, spaceId, environmentId, requestQueue }: PublishArchiveParams) {

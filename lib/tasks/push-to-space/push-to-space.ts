@@ -16,7 +16,7 @@ import {
   UpsertDesignTokenProps,
   PlainClientAPI
 } from 'contentful-management'
-import PQueue from 'p-queue'
+import type PQueue from 'p-queue'
 
 import * as assets from './assets'
 import * as creation from './creation'
@@ -116,11 +116,6 @@ type PushToSpaceParams = {
  * - uploadAssets: upload exported files instead of pointing to an existing URL
  * - assetsDirectory: path to exported asset files to be uploaded instead of pointing to an existing URL
  */
-
-export type PushToSpaceContext = {
-  type: string,
-  target: any,
-}
 
 export default function pushToSpace({
   sourceData,
@@ -276,6 +271,14 @@ export default function pushToSpace({
           requestQueue
         })
         ctx.data.contentTypes = publishedContentTypes
+
+        // A just-published content type can lag behind the path that validates
+        // entries against it, via a projection with no client-observable
+        // readiness signal to poll. See AIS-1476 / creation.ts for why this is
+        // an unconditional wait rather than a poll.
+        if (publishedContentTypes.length > 0) {
+          await creation.waitForContentTypeActivationPropagation()
+        }
       }),
       skip: () => skipContentModel
     },

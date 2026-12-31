@@ -3,7 +3,7 @@ import { each } from 'lodash/collection'
 
 import pushToSpace from '../../../../lib/tasks/push-to-space/push-to-space'
 import { logEmitter } from 'contentful-batch-libs'
-import { createEntities, createEntries, createLocales } from '../../../../lib/tasks/push-to-space/creation'
+import { createEntities, createEntries, createLocales, waitForContentTypeActivationPropagation } from '../../../../lib/tasks/push-to-space/creation'
 import { archiveEntities, publishEntities } from '../../../../lib/tasks/push-to-space/publishing'
 import { getAssetStreamForURL, processAssets } from '../../../../lib/tasks/push-to-space/assets'
 import { EntityTransformed, TransformedAsset, TransformedSourceData } from '../../../../lib/types'
@@ -18,7 +18,7 @@ logEmitter.on('error', () => { })
 // using wildcard imports (*). This ensures that during the `afterEach` cleanup,
 // Jest's mock clearing mechanism does not attempt to invoke `mockClear`
 // on non-mocked methods or properties, thus preventing errors.
-const creation = { createEntities, createEntries, createLocales }
+const creation = { createEntities, createEntries, createLocales, waitForContentTypeActivationPropagation }
 const publishing = { archiveEntities, publishEntities }
 const assets = { getAssetStreamForURL, processAssets }
 
@@ -39,7 +39,8 @@ jest.mock('../../../../lib/tasks/push-to-space/creation', () => ({
     return Promise.resolve([])
   }),
   createEntries: jest.fn(() => Promise.resolve([])),
-  createLocales: jest.fn(() => Promise.resolve([]))
+  createLocales: jest.fn(() => Promise.resolve([])),
+  waitForContentTypeActivationPropagation: jest.fn(() => Promise.resolve())
 }))
 jest.mock('../../../../lib/tasks/push-to-space/publishing', () => ({
   publishEntities: jest.fn(({ entities }) => {

@@ -2,23 +2,22 @@
   "name": "contentful-import",
   "version": "0.0.0-determined-by-semantic-release",
   "description": "this tool allows you to import JSON dump exported by contentful-export",
+  "type": "module",
   "main": "dist/index.mjs",
-  "typings": "dist/index.d.ts",
-  "module": "dist/index.mjs",
+  "typings": "dist/index.d.mts",
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "exports": {
-    "require": "./dist/index.js",
+    "types": "./dist/index.d.mts",
     "import": "./dist/index.mjs",
-    "node": "./dist/index.js",
-    "default": "./dist/index.js"
+    "default": "./dist/index.mjs"
   },
   "bin": {
     "contentful-import": "./bin/contentful-import"
   },
   "scripts": {
-    "build": "tsup",
+    "build": "tsdown",
     "clean": "rimraf dist && rimraf coverage",
     "lint": "npm run lint:main && npm run lint:tests",
     "lint:main": "eslint lib bin/contentful-import && tsc --project tsconfig.json",
@@ -28,8 +27,8 @@
     "test:unit": "jest --testPathPattern=test/unit --runInBand --coverage",
     "test:unit:debug": "node --inspect-brk ./node_modules/.bin/jest --runInBand --watch --testPathPattern=test/unit",
     "test:unit:watch": "npm run test:unit -- --watch",
-    "test:integration": "jest --testPathPattern=test/integration",
-    "test:integration:debug": "node --inspect-brk ./node_modules/.bin/jest --runInBand --watch --testPathPattern=test/integration",
+    "test:integration": "NODE_OPTIONS=--experimental-vm-modules jest --testPathPattern=test/integration --runInBand",
+    "test:integration:debug": "NODE_OPTIONS=--experimental-vm-modules node --inspect-brk ./node_modules/.bin/jest --runInBand --watch --testPathPattern=test/integration",
     "test:integration:watch": "npm run test:integration -- --watch",
     "semantic-release": "semantic-release",
     "prepush": "npm run test:unit"
@@ -46,18 +45,6 @@
   "license": "MIT",
   "bugs": {
     "url": "https://github.com/contentful/contentful-import/issues"
-  },
-  "tsup": {
-    "entry": [
-      "lib/index.ts",
-      "lib/usageParams.ts"
-    ],
-    "format": [
-      "cjs",
-      "esm"
-    ],
-    "clean": true,
-    "dts": true
   },
   "dependencies": {
     "@discoveryjs/json-ext": "^0.6.3",
@@ -94,7 +81,7 @@
     "rimraf": "^6.1.3",
     "semantic-release": "^25.0.5",
     "ts-jest": "^29.4.11",
-    "tsup": "^8.5.1",
+    "tsdown": "^0.23.13",
     "typescript": "^5.9.3"
   },
   "files": [

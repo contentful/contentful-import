@@ -4,7 +4,7 @@ import { logEmitter } from 'contentful-batch-libs'
 import type { AssetProps, ComponentProps, ContentTypeProps, DataAssemblyProps, DesignTokenProps, EntryProps, ExperienceProps, ExperienceFragmentProps, LocaleProps, PlainClientAPI, TagProps, ExperienceTemplateProps, WebhookProps, ReleaseProps } from 'contentful-management'
 import { OriginalSourceData } from '../types'
 import { isExoEntitlementError, isTimelineEntitlementError, spaceHasExoM1Entitlement } from '../utils/publish-exo-entities'
-import PQueue from 'p-queue'
+import type PQueue from 'p-queue'
 
 const BATCH_CHAR_LIMIT = 1990
 const BATCH_SIZE_LIMIT = 100
