@@ -44,6 +44,7 @@ function buildDefaultNamespaces(): Record<string, Record<string, any>> {
       createWithId: jest.fn().mockResolvedValue(sys('ContentType')),
       update: jest.fn().mockResolvedValue(sys('ContentType')),
       publish: jest.fn().mockResolvedValue(sys('ContentType')),
+      get: jest.fn().mockResolvedValue({ sys: { type: 'ContentType', publishedVersion: 1 } }),
       getMany: jest.fn().mockResolvedValue({ items: [], total: 0 }),
     },
     entry: {
@@ -78,6 +79,7 @@ function buildDefaultNamespaces(): Record<string, Record<string, any>> {
       get: jest.fn().mockResolvedValue({ sys: { type: 'Space' } }),
     },
     raw: {},
+    bulkAction: {},
     concept: {
       get: jest.fn().mockResolvedValue({}),
       createWithId: jest.fn().mockResolvedValue({}),

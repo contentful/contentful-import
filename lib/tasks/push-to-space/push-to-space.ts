@@ -276,6 +276,14 @@ export default function pushToSpace({
           requestQueue
         })
         ctx.data.contentTypes = publishedContentTypes
+
+        // A just-published content type can lag behind the path that validates
+        // entries against it, via a projection with no client-observable
+        // readiness signal to poll. See AIS-1476 / creation.ts for why this is
+        // an unconditional wait rather than a poll.
+        if (publishedContentTypes.length > 0) {
+          await creation.waitForContentTypeActivationPropagation()
+        }
       }),
       skip: () => skipContentModel
     },
