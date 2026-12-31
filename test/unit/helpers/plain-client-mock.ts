@@ -61,6 +61,7 @@ function buildDefaultNamespaces(): Record<string, Record<string, any>> {
     },
     tag: {
       createWithId: jest.fn().mockResolvedValue(sys('Tag')),
+      update: jest.fn().mockResolvedValue(sys('Tag')),
       getMany: jest.fn().mockResolvedValue({ items: [], total: 0 }),
     },
     webhook: {

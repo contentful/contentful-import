@@ -288,6 +288,34 @@ test('Create private tags', () => {
     })
 })
 
+test('Update tags that already exist in the destination', async () => {
+  const client = makeClient()
+  const existingTag = { name: 'Old name', sys: { id: 'existingTag', type: 'Tag', visibility: 'public', version: 3 } }
+  const tags = [
+    { name: 'New name', sys: { id: 'existingTag', type: 'Tag', visibility: 'public', version: 8 } },
+    { name: 'New tag', sys: { id: 'newTag', type: 'Tag', visibility: 'private', version: 1 } }
+  ].map((tag) => ({ original: tag, transformed: tag })) as EntityTransformed<TagProps, any>[]
+
+  const result = await createEntities({
+    context: { client, spaceId, environmentId, type: 'Tag' },
+    entities: tags,
+    destinationEntitiesById: new Map([['existingTag', existingTag]]),
+    skipUpdates: false,
+    requestQueue
+  })
+
+  expect(client.tag.update).toHaveBeenCalledTimes(1)
+  // The version has to be the one of the destination tag, not the one from the content file
+  expect(client.tag.update).toHaveBeenCalledWith(
+    { spaceId, environmentId, tagId: 'existingTag' },
+    { name: 'New name', sys: existingTag.sys }
+  )
+  expect(client.tag.createWithId).toHaveBeenCalledTimes(1)
+  expect(client.tag.createWithId.mock.calls[0][0].tagId).toBe('newTag')
+  expect(result).toHaveLength(2)
+  expect(mockEmit.mock.calls.filter(([level]) => level === 'error')).toEqual([])
+})
+
 test('Create default private tags', () => {
   const client = makeClient()
   const tags = [
