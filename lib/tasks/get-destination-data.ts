@@ -362,7 +362,11 @@ export default async function getDestinationData({
     })
   }
 
-  result.releases = cursorPaginatedQueryOrWarn({ client, spaceId, environmentId, type: 'releases', requestQueue })
+  // Only needed to look up the releases being imported. Querying them unconditionally would
+  // fail every import into an organization without Timeline, even with no releases to import.
+  if (sourceData.releases?.length) {
+    result.releases = cursorPaginatedQueryOrWarn({ client, spaceId, environmentId, type: 'releases', requestQueue })
+  }
 
   if (includeExperienceOrchestration && client) {
     // dataAssemblies is excluded here — confirmed live it isn't actually gated by exoM1,
